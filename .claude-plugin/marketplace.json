@@ -1,0 +1,19 @@
+{
+  "name": "agent-kit",
+  "owner": {
+    "name": "Peter Matseykanets",
+    "url": "https://github.com/pmatseykanets"
+  },
+  "metadata": {
+    "description": "Skills and plugins for coding agents"
+  },
+  "plugins": [
+    {
+      "name": "clear-writing",
+      "source": "./plugins/clear-writing",
+      "description": "Sentence rules, AI tells and prose checks for text another person reads: commits, issues, PRs, advisories, docs, designs.",
+      "version": "0.1.0",
+      "category": "productivity"
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "name": "clear-writing",
+  "version": "0.1.0",
+  "description": "Sentence rules, AI tells and prose checks for text another person reads: commits, issues, PRs, advisories, docs, designs.",
+  "author": {
+    "name": "Peter Matseykanets",
+    "url": "https://github.com/pmatseykanets"
+  },
+  "homepage": "https://github.com/pmatseykanets/agent-kit",
+  "repository": "https://github.com/pmatseykanets/agent-kit",
+  "license": "MIT",
+  "keywords": [
+    "writing",
+    "prose",
+    "docs",
+    "commits"
+  ],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Clear writing",
+    "shortDescription": "Plain, exact prose for commits, issues, PRs and docs",
+    "developerName": "Peter Matseykanets",
+    "category": "Productivity"
+  }
+}

@@ -1,0 +1,696 @@
+#!/usr/bin/env bash
+# Usage: bash prose-check-test
+# Self-test for prose-check. Each case writes fixture files into
+# a temporary directory, runs the tool from inside it with relative names, and
+# compares the whole stdout and the exit code with text written here. Cases
+# that do not opt out run a second time on a CRLF copy of the same files and
+# must give byte-identical output.
+set -u
+here="$(cd "$(dirname "$0")" && pwd)"
+tmp="$(mktemp -d)"
+trap 'chmod -R u+rwx "$tmp" 2>/dev/null; rm -rf "$tmp"' EXIT
+total=0
+failed=0
+crlf=1
+nonames=0
+# Git must not find a repository above the fixtures, or one named by the caller's
+# environment (a git hook sets GIT_DIR).
+unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE
+export GIT_CEILING_DIRECTORIES="$tmp"
+
+# The name pairs the cases use, passed with --names unless a case sets nonames=1.
+printf '%s\t%s\n' \
+  'build server|build servers' 'ci runner|ci runners' \
+  'config directory|config directories' 'config dir|config dirs' \
+  'create|creates|created|creating' 'mint|mints|minted|minting' \
+  'cache entry|cache entries' 'cache record|cache records' \
+  'login config|login configs' 'login provider instance|login provider instances' \
+  >"$tmp/names.tsv"
+
+# W n: n copies of "word" separated by single spaces. S n: the same with a period.
+W() {
+  local n=$1 i out=word
+  for ((i = 1; i < n; i++)); do out+=" word"; done
+  printf '%s' "$out"
+}
+S() { printf '%s.' "$(W "$1")"; }
+
+# put file line...: write the lines to a file.
+put() {
+  local f=$1
+  shift
+  printf '%s\n' "$@" >"$f"
+}
+
+# cnt file s h t [d]: the four count lines for a file; d (data as actor) defaults to 0.
+cnt() {
+  printf '%s\n' "$1: sentence over 25 words: $2" "$1: hedging word: $3" \
+    "$1: data as actor: ${5:-0}" "$1: two names for one thing: $4"
+}
+
+# expect text: write the expected stdout, one line per argument.
+expect() { printf '%s\n' "$@" >"$tmp/want"; }
+expect_nothing() { : >"$tmp/want"; }
+
+# begin name: a fresh empty directory for the fixture files, and go into it.
+begin() {
+  rm -rf "$tmp/case"
+  mkdir "$tmp/case"
+  cd "$tmp/case" || exit 1
+  crlf=1
+  nonames=0
+  name=$1
+}
+
+compare() { # label rc args...  (compares stdout, exit code and stderr)
+  local label=$1 want_rc=$2 got_rc
+  shift 2
+  total=$((total + 1))
+  "$@" >"$tmp/got" 2>"$tmp/err"
+  got_rc=$?
+  local bad=0
+  cmp -s "$tmp/want" "$tmp/got" || bad=1
+  [ "$got_rc" = "$want_rc" ] || bad=1
+  if [ "$want_rc" = 2 ]; then
+    [ "$(head -n 1 "$tmp/err" | cut -d' ' -f1)" = "prose-check:" ] || bad=1
+  else
+    [ ! -s "$tmp/err" ] || bad=1
+  fi
+  if [ "$bad" = 1 ]; then
+    echo "FAIL $label"
+    failed=$((failed + 1))
+  fi
+}
+
+# check name rc args...: run prose-check on the files in the case directory.
+check() {
+  local label=$1 want_rc=$2 f
+  shift 2
+  if [ "$nonames" = 0 ]; then
+    set -- --names "$tmp/names.tsv" "$@"
+  fi
+  compare "$label" "$want_rc" bash "$here/prose-check" "$@"
+  if [ "$crlf" = 1 ]; then
+    rm -rf "$tmp/crlf"
+    mkdir "$tmp/crlf"
+    for f in *; do
+      [ -f "$f" ] || continue
+      LC_ALL=C awk '{ sub(/\r$/, ""); printf "%s\r\n", $0 }' "$f" >"$tmp/crlf/$f"
+    done
+    cd "$tmp/crlf" || exit 1
+    compare "$label (crlf)" "$want_rc" bash "$here/prose-check" "$@"
+    cd "$tmp/case" || exit 1
+  fi
+}
+
+# sentence length: 25 words pass, 26 fail; lone punctuation tokens are not words
+begin f1
+put f1.md "$(S 25)" "" "$(S 26)"
+expect "f1.md:3: sentence over 25 words: 26 words" "$(cnt f1.md 1 0 0)"
+check f1 0 f1.md
+
+begin f1b
+dot="$(printf '\xc2\xb7')"
+ell="$(printf '\xe2\x80\xa6')"
+put f1b.md "$(W 24) - $dot $ell word."
+expect "$(cnt f1b.md 0 0 0)"
+check f1b 0 f1b.md
+
+# skipped text: fences, code, tables, headings, comments and HTML tags
+begin f2a
+put f2a.md '```' "$(S 30)" '```'
+expect "$(cnt f2a.md 0 0 0)"
+check f2a 0 f2a.md
+
+begin f2b
+put f2b.md '~~~' "$(S 30)" '~~~'
+expect "$(cnt f2b.md 0 0 0)"
+check f2b 0 f2b.md
+
+begin f2c
+put f2c.md "Intro." '```' "$(S 30)"
+expect "$(cnt f2c.md 0 0 0)"
+check f2c 0 f2c.md
+
+begin f2d
+put f2d.md "Intro." "" "    $(S 30)"
+expect "$(cnt f2d.md 0 0 0)"
+check f2d 0 f2d.md
+
+begin f2e
+put f2e.md "| $(S 30) |"
+expect "$(cnt f2e.md 0 0 0)"
+check f2e 0 f2e.md
+
+begin f2f
+put f2f.md "  | $(S 30) |"
+expect "$(cnt f2f.md 0 0 0)"
+check f2f 0 f2f.md
+
+begin f2g
+put f2g.md "# $(S 30)"
+expect "$(cnt f2g.md 0 0 0)"
+check f2g 0 f2g.md
+
+begin f2h
+put f2h.md '```' "$(S 30)" '````' "$(S 30)"
+expect "f2h.md:4: sentence over 25 words: 30 words" "$(cnt f2h.md 1 0 0)"
+check f2h 0 f2h.md
+
+begin f2i
+put f2i.md "<!-- $(S 30) -->" "$(S 30)"
+expect "f2i.md:2: sentence over 25 words: 30 words" "$(cnt f2i.md 1 0 0)"
+check f2i 0 f2i.md
+
+begin f2j
+put f2j.md "<!--" "$(S 30)" "-->" "$(S 30)"
+expect "f2j.md:4: sentence over 25 words: 30 words" "$(cnt f2j.md 1 0 0)"
+check f2j 0 f2j.md
+
+begin f2k
+put f2k.md "<details> $(S 30)" "$(S 30)"
+expect "f2k.md:2: sentence over 25 words: 30 words" "$(cnt f2k.md 1 0 0)"
+check f2k 0 f2k.md
+
+begin f2l
+put f2l.md "$(W 14)" "| a | b |" "$(W 14)"
+expect "$(cnt f2l.md 0 0 0)"
+check f2l 0 f2l.md
+
+begin f2m
+put f2m.md "$(W 14)" "<name> $(S 14)"
+expect "f2m.md:1: sentence over 25 words: 29 words" "$(cnt f2m.md 1 0 0)"
+check f2m 0 f2m.md
+
+begin f2n
+put f2n.md "$(W 14)" "<p> $(S 14)"
+expect "f2n.md:1: sentence over 25 words: 29 words" "$(cnt f2n.md 1 0 0)"
+check f2n 0 f2n.md
+
+begin f2o
+put f2o.md "#123 $(S 25)"
+expect "f2o.md:1: sentence over 25 words: 26 words" "$(cnt f2o.md 1 0 0)"
+check f2o 0 f2o.md
+
+# inline code spans, more code blocks, line and word splitting, the --notes lead
+begin f3a
+put f3a.md "Run \`<$(S 28)>\` now."
+expect "$(cnt f3a.md 0 0 0)"
+check f3a 0 f3a.md
+
+begin f3b
+put f3b.md "So run \`word. $(W 13)" "$(W 14)\` now."
+expect "$(cnt f3b.md 0 0 0)"
+check f3b 0 f3b.md
+
+begin f3c
+put f3c.md "A \`\`x \` y\`\` $(S 23)"
+expect "$(cnt f3c.md 0 0 0)"
+check f3c 0 f3c.md
+
+begin f2p
+put f2p.md "Intro." "" "$(printf '\t')$(S 30)"
+expect "$(cnt f2p.md 0 0 0)"
+check f2p 0 f2p.md
+
+begin f2q
+put f2q.md "Intro." "" "    $(S 10)" "    $(S 30)"
+expect "$(cnt f2q.md 0 0 0)"
+check f2q 0 f2q.md
+
+begin f2r
+put f2r.md '```' '~~~' "$(S 30)" '```' "$(S 30)"
+expect "f2r.md:5: sentence over 25 words: 30 words" "$(cnt f2r.md 1 0 0)"
+check f2r 0 f2r.md
+
+begin f5b
+put f5b.md "- **You should do it.** Then stop."
+expect "f5b.md:1: hedging word: should" "$(cnt f5b.md 0 1 0)"
+check f5b-notes 0 --notes f5b.md
+
+begin f1c
+put f1c.md "a$(printf '\xc2\xa0')b $(S 24)"
+expect "$(cnt f1c.md 0 0 0)"
+check f1c 0 f1c.md
+
+begin f4c
+put f4c.md "Short$(printf '\xe2\x80\xa8')one." "$(S 26)"
+expect "f4c.md:2: sentence over 25 words: 26 words" "$(cnt f4c.md 1 0 0)"
+check f4c 0 f4c.md
+
+begin f4d
+put f4d.md "Short$(printf '\f')one." "$(S 26)"
+expect "f4d.md:2: sentence over 25 words: 26 words" "$(cnt f4d.md 1 0 0)"
+check f4d 0 f4d.md
+
+# a finding is at the line of the sentence's first word
+begin f4
+put f4.md "Short one." "Short two." "$(W 10)" "$(W 10)" "$(S 6)"
+expect "f4.md:3: sentence over 25 words: 26 words" "$(cnt f4.md 1 0 0)"
+check f4 0 f4.md
+
+begin f4b
+put f4b.md "Short one." "Short two." "$(W 10)" "should $(W 9)" "$(S 6)"
+expect "f4b.md:3: sentence over 25 words: 26 words" "f4b.md:3: hedging word: should" \
+  "$(cnt f4b.md 1 1 0)"
+check f4b 0 f4b.md
+
+# the --notes option and the bold lead of a list item
+begin f5
+put f5.md "- **$(S 26)** $(S 10)" "- **$(S 5)** $(S 26)" "- word **word** $(S 24)"
+expect "f5.md:2: sentence over 25 words: 26 words" \
+  "f5.md:3: sentence over 25 words: 26 words" "$(cnt f5.md 2 0 0)"
+check f5-notes 0 --notes f5.md
+check f5-notes-last 0 f5.md --notes
+expect "f5.md:1: sentence over 25 words: 26 words" \
+  "f5.md:2: sentence over 25 words: 26 words" \
+  "f5.md:3: sentence over 25 words: 26 words" "$(cnt f5.md 3 0 0)"
+check f5-plain 0 f5.md
+
+# hedging words: whole words only
+begin f6
+put f6.md "You should run it." "" "It Might fail." "" "SHOULD that happen." "" \
+  "The shoulder is mighty and maybe big." "" "You may and would do it." "" \
+  "Use \`should\` in backticks." "" "It should, and should again, work."
+expect "f6.md:1: hedging word: should" "f6.md:3: hedging word: Might" \
+  "f6.md:5: hedging word: SHOULD" "f6.md:13: hedging word: should" \
+  "f6.md:13: hedging word: should" "$(cnt f6.md 0 5 0)"
+check f6 0 f6.md
+
+# two names for one thing
+begin f7a
+put f7a.md "The config directory is shared." "" "The config dir is shared." "" \
+  "A config directory and a config dir again."
+expect "f7a.md:1: two names for one thing: config directory (line 1), config dir (line 3)" \
+  "$(cnt f7a.md 0 0 1)"
+check f7a 0 f7a.md
+
+begin f7b
+put f7b.md "The config directory is shared." "" "The config directory is local."
+expect "$(cnt f7b.md 0 0 0)"
+check f7b 0 f7b.md
+
+begin f7c
+put f7c.md "Start the ci" "runner now." "" "Run the build server."
+expect "f7c.md:1: two names for one thing: build server (line 4), ci runner (line 1)" \
+  "$(cnt f7c.md 0 0 1)"
+check f7c 0 f7c.md
+
+begin f7d
+put f7d.md "The ci  runner runs." "" "The build server runs."
+expect "f7d.md:1: two names for one thing: build server (line 3), ci runner (line 1)" \
+  "$(cnt f7d.md 0 0 1)"
+check f7d 0 f7d.md
+
+begin f7e
+put f7e.md "The build server runs." "" "The \`ci runner\` runs."
+expect "$(cnt f7e.md 0 0 0)"
+check f7e 0 f7e.md
+
+begin f7f
+put f7f.md "It creates a file." "" "It minted a file."
+expect "f7f.md:1: two names for one thing: creates (line 1), minted (line 3)" \
+  "$(cnt f7f.md 0 0 1)"
+check f7f 0 f7f.md
+
+begin f7g
+put f7g.md "It minted a file." "" "It creates a file." "" "It created a file."
+expect "f7g.md:1: two names for one thing: creates (line 3), minted (line 1)" \
+  "$(cnt f7g.md 0 0 1)"
+check f7g 0 f7g.md
+
+begin f7h
+put f7h.md "It creates a file." "" "It is derived from a file."
+expect "$(cnt f7h.md 0 0 0)"
+check f7h 0 f7h.md
+
+begin f7i
+put f7i.md "Config Directory is shared." "CONFIG DIR is shared."
+expect "f7i.md:1: two names for one thing: config directory (line 1), config dir (line 2)" \
+  "$(cnt f7i.md 0 0 1)"
+check f7i 0 f7i.md
+
+begin f7j
+put f7j.md "It created a file." "" "It creates a file." "" "It minted a file."
+expect "f7j.md:1: two names for one thing: created (line 1), minted (line 5)" \
+  "$(cnt f7j.md 0 0 1)"
+check f7j 0 f7j.md
+
+begin f7k
+put f7k.md "It minting a file." "" "It minted a file." "" "It creates a file."
+expect "f7k.md:1: two names for one thing: creates (line 5), minting (line 1)" \
+  "$(cnt f7k.md 0 0 1)"
+check f7k 0 f7k.md
+
+begin f7l
+put f7l.md "The build server-x runs." "" "The ci runner runs."
+expect "$(cnt f7l.md 0 0 0)"
+check f7l 0 f7l.md
+
+begin f7m
+put f7m.md "The pre-build server runs." "" "The ci runner runs."
+expect "$(cnt f7m.md 0 0 0)"
+check f7m 0 f7m.md
+
+begin f7n
+put f7n.md "The build servers run." "" "The ci runner runs."
+expect "f7n.md:1: two names for one thing: build servers (line 1), ci runner (line 3)" \
+  "$(cnt f7n.md 0 0 1)"
+check f7n 0 f7n.md
+
+# sentence ends and abbreviations
+begin f8a
+put f8a.md "$(W 10) e.g. $(S 15)"
+expect "f8a.md:1: sentence over 25 words: 26 words" "$(cnt f8a.md 1 0 0)"
+check f8a 0 f8a.md
+
+begin f8b
+put f8b.md "$(W 10) i.e. $(S 15)"
+expect "f8b.md:1: sentence over 25 words: 26 words" "$(cnt f8b.md 1 0 0)"
+check f8b 0 f8b.md
+
+begin f8c
+put f8c.md "$(W 10) vs. $(S 15)"
+expect "f8c.md:1: sentence over 25 words: 26 words" "$(cnt f8c.md 1 0 0)"
+check f8c 0 f8c.md
+
+begin f8d
+put f8d.md "$(W 12) 2.15 $(W 5) v0.1.0 $(S 7)"
+expect "f8d.md:1: sentence over 25 words: 26 words" "$(cnt f8d.md 1 0 0)"
+check f8d 0 f8d.md
+
+begin f8e
+put f8e.md "$(W 12) etc. next $(S 12)"
+expect "f8e.md:1: sentence over 25 words: 26 words" "$(cnt f8e.md 1 0 0)"
+check f8e 0 f8e.md
+
+begin f8f
+put f8f.md "$(W 12) etc. Next $(S 12)"
+expect "$(cnt f8f.md 0 0 0)"
+check f8f 0 f8f.md
+
+begin f8g
+put f8g.md "$(W 12) word? $(W 12) word!"
+expect "$(cnt f8g.md 0 0 0)"
+check f8g 0 f8g.md
+
+# blockquotes and list markers
+begin f9a
+put f9a.md "> [!NOTE]" "> $(S 25)"
+expect "$(cnt f9a.md 0 0 0)"
+check f9a 0 f9a.md
+
+begin f9b
+put f9b.md "Intro." "> $(S 26)"
+expect "f9b.md:2: sentence over 25 words: 26 words" "$(cnt f9b.md 1 0 0)"
+check f9b 0 f9b.md
+
+begin f9c
+put f9c.md "> - $(W 14)" "> - $(W 14)"
+expect "$(cnt f9c.md 0 0 0)"
+check f9c 0 f9c.md
+
+begin f9d
+put f9d.md "1. $(S 26)"
+expect "f9d.md:1: sentence over 25 words: 26 words" "$(cnt f9d.md 1 0 0)"
+check f9d 0 f9d.md
+
+begin f9e
+put f9e.md "* $(S 26)" "" "+ $(S 26)" "" "1) $(S 26)"
+expect "f9e.md:1: sentence over 25 words: 26 words" \
+  "f9e.md:3: sentence over 25 words: 26 words" \
+  "f9e.md:5: sentence over 25 words: 26 words" "$(cnt f9e.md 3 0 0)"
+check f9e 0 f9e.md
+
+begin f9f
+put f9f.md "- $(W 14)" "- $(W 14)"
+expect "$(cnt f9f.md 0 0 0)"
+check f9f 0 f9f.md
+
+begin f9g
+put f9g.md "- [ci runner](#x)" "" "The build server runs it."
+expect "$(cnt f9g.md 0 0 0)"
+check f9g 0 f9g.md
+
+# several files and the order of findings
+begin f10a
+put b.md "$(S 26)"
+put a.md "Short." "$(S 27)"
+expect "b.md:1: sentence over 25 words: 26 words" "$(cnt b.md 1 0 0)" \
+  "a.md:2: sentence over 25 words: 27 words" "$(cnt a.md 1 0 0)"
+check f10a 0 b.md a.md
+
+begin f10b
+put clean.md "Short."
+expect "$(cnt clean.md 0 0 0)"
+check f10b 0 clean.md
+
+begin f10c
+put f10c.md "word should $(S 24)"
+expect "f10c.md:1: sentence over 25 words: 26 words" "f10c.md:1: hedging word: should" \
+  "$(cnt f10c.md 1 1 0)"
+check f10c 0 f10c.md
+
+# a UTF-8 byte order mark
+begin f11
+printf '\xef\xbb\xbf# %s\n' "$(S 30)" >f11.md
+expect "$(cnt f11.md 0 0 0)"
+check f11 0 f11.md
+
+# usage, errors and exit codes
+begin f12
+put good.md "$(S 26)"
+usage="$(
+  cat <<EOF
+usage: bash $here/prose-check [--notes] [--names <file>] <file>...
+
+Checks the prose of Markdown or plain-text files for four plain-writing rules:
+  sentence over 25 words
+  hedging word (should, might)
+  data as actor (a field, label, record, entry or claim that marks, names,
+    carries or decides, where a component does the action)
+  two names for one thing (pairs from a names file)
+Code blocks, inline code, tables, headings and HTML comments are not read.
+Findings are advice: the exit code is 0, or 2 when an input is unusable.
+
+It works on any Markdown file or commit message, for example:
+  bash $here/prose-check README.md REFERENCE.md MIGRATING.md
+
+The names file has one pair per line: the forms to use, a tab, the forms to
+avoid, with the forms on each side separated by |. Blank lines and lines that
+start with # are skipped. Without --names it is .agents/prose-names at the top
+of the current git repository, then in its main worktree; with neither, the
+name check is skipped and a line says so.
+
+--notes is for release notes: the bold lead of a list item is not measured
+for length.
+
+Known limits: Setext headings are not recognized, and a 4-space nested list
+item after a blank line reads as code. A line that starts with three or more
+backticks opens a fence even when more backticks follow on it. Comments and
+the tags details, summary, div, table, br and img are recognized only at the
+start of a line; other tags are text. Front matter, \`---\` and fences inside a
+quote are read as text. A file that has only one of two names
+is not reported.
+EOF
+)"
+crlf=0
+expect_nothing
+check f12-noargs 2
+check f12-note 2 --note good.md
+check f12-unknown-with-file 2 --bogus good.md
+check f12-notes-only 2 --notes
+expect "$usage"
+check f12-help 0 --help
+check f12-help-last 0 good.md --help
+check f12-help-with-bad-option 0 --bogus --help
+expect "good.md:1: sentence over 25 words: 26 words" "$(cnt good.md 1 0 0)"
+check f12-missing 2 missing.md good.md
+expect_nothing
+mkdir adir
+check f12-directory 2 adir
+printf 'word \xff word.\n' >bad.md
+check f12-invalid-utf8 2 bad.md
+{ printf '%s ' "$(S 30)"; printf '\xff\n'; } >bad2.md
+check f12-invalid-utf8-partial 2 bad2.md
+if [ "$(id -u)" != 0 ]; then
+  put secret.md "$(S 30)"
+  chmod 000 secret.md
+  check f12-unreadable 2 secret.md
+  chmod 600 secret.md
+fi
+
+# the names file given with --names: comments, blank lines, CRLF
+begin n1
+nonames=1
+printf '%s\n' '# pairs' '' "$(printf 'staging\tpre-prod|preprod')" >n1.tsv
+put n1.md "Deploy to staging first." "" "Then preprod runs."
+expect "n1.md:1: two names for one thing: staging (line 1), preprod (line 3)" \
+  "$(cnt n1.md 0 0 1)"
+check n1 0 --names n1.tsv n1.md
+
+# an unusable names file stops the run before any file is read
+begin n2
+nonames=1
+crlf=0
+put n2.md "$(S 26)"
+printf '%s\n' "$(printf 'a\tb')" 'no tab here' >n2.tsv
+expect_nothing
+check n2-no-tab 2 --names n2.tsv n2.md
+printf '%s\n' "$(printf '\tb')" >n2.tsv
+check n2-empty-side 2 --names n2.tsv n2.md
+printf '%s\n' "$(printf 'a\tb\tc')" >n2.tsv
+check n2-three-columns 2 --names n2.tsv n2.md
+check n2-missing 2 --names missing.tsv n2.md
+check n2-no-value 2 n2.md --names
+check n2-option-as-value 2 --names --notes n2.md
+printf 'a\xffb\tc\n' >n2.tsv
+check n2-invalid-utf8 2 --names n2.tsv n2.md
+[ "$(cat "$tmp/err")" = "prose-check: n2.tsv: not valid UTF-8" ] || {
+  echo "FAIL n2-invalid-utf8 message"
+  failed=$((failed + 1))
+}
+
+# a byte order mark, spaces around forms and a trailing tab are accepted
+begin n2b
+nonames=1
+crlf=0
+printf '\xef\xbb\xbf%s\n' "$(printf ' staging | stage \t preprod \t')" >n2b.tsv
+put n2b.md "Deploy to staging first." "" "Then preprod runs."
+expect "n2b.md:1: two names for one thing: staging (line 1), preprod (line 3)" \
+  "$(cnt n2b.md 0 0 1)"
+check n2b 0 --names n2b.tsv n2b.md
+
+# no --names and no git repository: the name check is skipped
+begin n3
+nonames=1
+put n3.md "The config dir is shared." "" "The config directory is shared."
+skipped="prose-check: no .agents/prose-names; name check skipped"
+expect "$skipped" "n3.md: sentence over 25 words: 0" "n3.md: hedging word: 0" "n3.md: data as actor: 0"
+check n3 0 n3.md
+
+# the per-repo file at the top of the git repository, found from a subdirectory
+g() { git -c init.defaultBranch=main "$@" >/dev/null 2>&1; }
+begin n4
+nonames=1
+crlf=0
+g init -q .
+mkdir -p .agents sub
+printf '%s\n' "$(printf 'config directory\tconfig dir')" >.agents/prose-names
+put sub/n4.md "The config dir is shared." "" "The config directory is shared."
+cd sub || exit 1
+expect "n4.md:1: two names for one thing: config directory (line 3), config dir (line 1)" \
+  "$(cnt n4.md 0 0 1)"
+check n4 0 n4.md
+
+# --names wins over the per-repo file
+begin n4b
+nonames=1
+crlf=0
+g init -q .
+mkdir -p .agents
+printf '%s\n' "$(printf 'config directory\tconfig dir')" >.agents/prose-names
+printf '%s\n' "$(printf 'shared\tcommon')" >other.tsv
+put n4b.md "The config dir is shared." "" "The config directory is shared."
+expect "$(cnt n4b.md 0 0 0)"
+check n4b 0 --names other.tsv n4b.md
+
+# the lookup starts at the current directory, not at the checked file
+begin n4c
+nonames=1
+crlf=0
+mkdir repo outside
+g -C repo init -q .
+mkdir -p repo/.agents
+printf '%s\n' "$(printf 'config directory\tconfig dir')" >repo/.agents/prose-names
+put outside/n4c.md "The config dir is shared." "" "The config directory is shared."
+cd repo || exit 1
+expect "../outside/n4c.md:1: two names for one thing: config directory (line 3), config dir (line 1)" \
+  "$(cnt ../outside/n4c.md 0 0 1)"
+check n4c-from-repo 0 ../outside/n4c.md
+cd ../outside || exit 1
+expect "$skipped" "n4c.md: sentence over 25 words: 0" "n4c.md: hedging word: 0" "n4c.md: data as actor: 0"
+check n4c-from-outside 0 n4c.md
+
+# a subdirectory of a linked worktree finds the worktree's own top-level file
+begin n4d
+nonames=1
+crlf=0
+mkdir main
+g -C main init -q .
+tree=$(git -C main mktree </dev/null)
+commit=$(git -C main -c user.name=t -c user.email=t@t commit-tree -m x "$tree")
+g -C main update-ref refs/heads/main "$commit"
+g -C main worktree add -q --detach ../wt main
+mkdir -p wt/.agents wt/sub
+printf '%s\n' "$(printf 'config directory\tconfig dir')" >wt/.agents/prose-names
+put wt/sub/n4d.md "The config dir is shared." "" "The config directory is shared."
+cd wt/sub || exit 1
+expect "n4d.md:1: two names for one thing: config directory (line 3), config dir (line 1)" \
+  "$(cnt n4d.md 0 0 1)"
+check n4d 0 n4d.md
+
+# a repository with no names file
+begin n5
+nonames=1
+crlf=0
+g init -q .
+put n5.md "The config dir is shared." "" "The config directory is shared."
+expect "$skipped" "n5.md: sentence over 25 words: 0" "n5.md: hedging word: 0" "n5.md: data as actor: 0"
+check n5 0 n5.md
+
+# a linked worktree uses the main worktree's file, unless it has its own
+begin n6
+nonames=1
+crlf=0
+mkdir main
+g -C main init -q .
+tree=$(git -C main mktree </dev/null)
+commit=$(git -C main -c user.name=t -c user.email=t@t commit-tree -m x "$tree")
+g -C main update-ref refs/heads/main "$commit"
+g -C main worktree add -q --detach ../wt main
+mkdir -p main/.agents
+printf '%s\n' "$(printf 'config directory\tconfig dir')" >main/.agents/prose-names
+put wt/n6.md "The config dir is shared." "" "The config directory is shared."
+cd wt || exit 1
+expect "n6.md:1: two names for one thing: config directory (line 3), config dir (line 1)" \
+  "$(cnt n6.md 0 0 1)"
+check n6-main 0 n6.md
+mkdir -p .agents
+printf '%s\n' "$(printf 'shared\tcommon')" >.agents/prose-names
+expect "$(cnt n6.md 0 0 0)"
+check n6-own 0 n6.md
+
+# a plain-text commit message: the subject and each wrapped paragraph are blocks
+begin n7
+put COMMIT_MSG "Keep the config directory on logout" "" "$(W 10)" "$(W 10)" "$(S 7)" "" \
+  "You should check it."
+expect "COMMIT_MSG:3: sentence over 25 words: 27 words" "COMMIT_MSG:7: hedging word: should" \
+  "$(cnt COMMIT_MSG 1 1 0)"
+check n7 0 COMMIT_MSG
+# data as actor: data words as the subject of an action verb
+begin d1
+put d1.md "A new \`managed\` field marks it, and only the controller sets that field." "" \
+  "Each entry names the agent." "" "The record that carries the owner is kept." "" \
+  "The \`app\` label marks the node."
+expect "d1.md:1: data as actor: field marks" "d1.md:3: data as actor: entry names" \
+  "d1.md:5: data as actor: record that carries" "d1.md:7: data as actor: label marks" \
+  "$(cnt d1.md 0 0 0 4)"
+check d1 0 d1.md
+
+# names, marks and flags read as plural nouns unless an object word follows
+begin d2
+put d2.md "Field names are the builder's." "" "Fields whose names start with x are kept." "" \
+  "The headers it names are kept." "" "The field names in the CRD stay." "" \
+  "The controller sets the field." "" "The label flags, and others, stay."
+expect "$(cnt d2.md 0 0 0 0)"
+check d2 0 d2.md
+
+# code in a fence or a span is not read
+begin d3
+put d3.md '```' "the field marks it" '```' "" "Run \`entry names the agent\` now."
+expect "$(cnt d3.md 0 0 0 0)"
+check d3 0 d3.md
+
+echo "$failed of $total failed"
+[ "$failed" = 0 ]

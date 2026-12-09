@@ -1,0 +1,20 @@
+{
+  "name": "agent-kit",
+  "interface": {
+    "displayName": "agent-kit"
+  },
+  "plugins": [
+    {
+      "name": "clear-writing",
+      "source": {
+        "source": "local",
+        "path": "./plugins/clear-writing"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

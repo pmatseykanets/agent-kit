@@ -1,0 +1,418 @@
+#!/usr/bin/env bash
+# Usage: bash prose-check [--notes] [--names <file>] <file>...
+# Advisory check of four plain-writing rules on Markdown prose. Findings go
+# to stdout and the exit code is 0; exit 2 only for an input error.
+set -euo pipefail
+python3 -I - "$0" "$@" <<'PY'
+import os
+import re
+import subprocess
+import sys
+
+script = sys.argv[1]
+args = sys.argv[2:]
+
+USAGE = f"""usage: bash {script} [--notes] [--names <file>] <file>...
+
+Checks the prose of Markdown or plain-text files for four plain-writing rules:
+  sentence over 25 words
+  hedging word (should, might)
+  data as actor (a field, label, record, entry or claim that marks, names,
+    carries or decides, where a component does the action)
+  two names for one thing (pairs from a names file)
+Code blocks, inline code, tables, headings and HTML comments are not read.
+Findings are advice: the exit code is 0, or 2 when an input is unusable.
+
+It works on any Markdown file or commit message, for example:
+  bash {script} README.md REFERENCE.md MIGRATING.md
+
+The names file has one pair per line: the forms to use, a tab, the forms to
+avoid, with the forms on each side separated by |. Blank lines and lines that
+start with # are skipped. Without --names it is .agents/prose-names at the top
+of the current git repository, then in its main worktree; with neither, the
+name check is skipped and a line says so.
+
+--notes is for release notes: the bold lead of a list item is not measured
+for length.
+
+Known limits: Setext headings are not recognized, and a 4-space nested list
+item after a blank line reads as code. A line that starts with three or more
+backticks opens a fence even when more backticks follow on it. Comments and
+the tags details, summary, div, table, br and img are recognized only at the
+start of a line; other tags are text. Front matter, `---` and fences inside a
+quote are read as text. A file that has only one of two names
+is not reported.
+"""
+
+sys.stdout.reconfigure(encoding="utf-8", errors="surrogateescape")
+sys.stderr.reconfigure(encoding="utf-8", errors="surrogateescape")
+
+MAX_WORDS = 25
+
+NAMES_FILE = os.path.join(".agents", "prose-names")
+
+FENCE_OPEN = re.compile(r"^ *(`{3,}|~{3,})")
+FENCE_CLOSE = re.compile(r"^ *(`+|~+) *$")
+INDENTED = re.compile(r" {4}| {0,3}\t")
+HTML_TAG = re.compile(r"</?(?:details|summary|div|table|br|img)(?=[ />]|$)",
+                      re.IGNORECASE)
+HEADING = re.compile(r" {0,3}#{1,6}(?: |$)")
+LABEL = re.compile(r"\[![A-Za-z]+\]")
+QUOTE = re.compile(r" *>")
+LIST_MARK = re.compile(r"[ \t]*(?:[-*+]|\d+[.)])[ \t]+")
+LINK_ONLY = re.compile(r"\[[^\]]*\]\([^)]*\)")
+TICKS = re.compile(r"`+")
+SENTENCE_END = re.compile(r"[.?!][*_)\"']*(?=[ \t]|$)")
+ABBREV = re.compile(r"(?:^|\W)(?:e\.g|i\.e|vs)$", re.IGNORECASE)
+ETC = re.compile(r"(?:^|\W)etc$", re.IGNORECASE)
+HEDGE = re.compile(r"(?<!\w)(?a:(?i:should|might))(?!\w)")
+# Data as the subject of an action verb: "the field marks it", "each entry names the agent".
+DATA_ACTOR = re.compile(
+    r"(?<!\w)(?a:(?i:(field|fields|label|labels|flag|flags|annotation|annotations|record|records"
+    r"|entry|entries|log|logs|claim|claims|header|headers|setting|settings|value|values"
+    r"|condition|conditions)(?:[ \t]+(\w+))?[ \t]+(marks|names|flags|signals|carries|tells"
+    r"|denotes|identifies|decides|governs|owns)))(?!\w)")
+# Verbs that are also plural nouns ("field names are"): a verb only before an object word.
+NOUN_VERBS = {"marks", "names", "flags", "signals"}
+OBJECT_WORD = re.compile(
+    r"[ \t]+(?a:(?i:the|a|an|its|their|each|every|which|who|what|it|them|this|that|these"
+    r"|those|both|one|no|any|all|CODE))(?!\w)")
+# A pronoun between the noun and the verb is the verb's subject: "the headers it names".
+SUBJECT_WORDS = {"it", "they", "we", "you", "he", "she", "this", "whose", "the"}
+
+
+def strip_quotes(line):
+    while True:
+        m = QUOTE.match(line)
+        if not m:
+            return line
+        line = line[m.end():]
+        if line.startswith(" "):
+            line = line[1:]
+
+
+def blank(line):
+    return line.strip(" \t") == ""
+
+
+def read_blocks(text):
+    """Return the prose blocks of a file as (text, line of each character)."""
+    blocks = []
+    cur = []
+
+    def flush():
+        if not cur:
+            return
+        parts = []
+        for n, piece in cur:
+            if piece:
+                parts.append((n, piece))
+        cur.clear()
+        if not parts:
+            return
+        joined = ""
+        owner = []
+        for k, (n, piece) in enumerate(parts):
+            if k:
+                joined += " "
+                owner.append(parts[k - 1][0])
+            joined += piece
+            owner.extend([n] * len(piece))
+        blocks.append((joined, owner))
+
+    fence = None
+    in_comment = False
+    prev_blank = True
+    prev_code = False
+    for n, raw in enumerate(text.split("\n"), 1):
+        is_blank = blank(raw)
+        is_code = False
+        if fence is not None:
+            m = FENCE_CLOSE.match(raw)
+            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence):
+                fence = None
+            skip = True
+        elif in_comment:
+            if "-->" in raw:
+                in_comment = False
+            skip = True
+        else:
+            skip = True
+            m = FENCE_OPEN.match(raw)
+            if m:
+                fence = m.group(1)
+            elif raw.startswith("<!--"):
+                in_comment = "-->" not in raw[4:]
+            elif (not is_blank and INDENTED.match(raw)
+                  and (prev_blank or prev_code)):
+                is_code = True
+            elif raw.lstrip(" \t").startswith("|"):
+                pass
+            elif HTML_TAG.match(raw) or HEADING.match(raw):
+                pass
+            elif QUOTE.match(raw) and LABEL.fullmatch(strip_quotes(raw).strip(" \t")):
+                pass
+            else:
+                skip = False
+        prev_blank = is_blank
+        prev_code = is_code
+        if skip:
+            flush()
+            continue
+        s = strip_quotes(raw) if QUOTE.match(raw) else raw
+        if blank(s):
+            flush()
+            continue
+        m = LIST_MARK.match(s)
+        if m:
+            flush()
+            cur.append((n, s[m.end():].strip(" \t")))
+        else:
+            cur.append((n, s.strip(" \t")))
+    flush()
+    return blocks
+
+
+def replace_code(joined, owner):
+    """Replace inline code spans with CODE, keeping the line of each character."""
+    runs = [(m.start(), m.end()) for m in TICKS.finditer(joined)]
+    out = []
+    out_owner = []
+    pos = 0
+    j = 0
+    while j < len(runs):
+        s, e = runs[j]
+        close = None
+        for k in range(j + 1, len(runs)):
+            if runs[k][1] - runs[k][0] == e - s:
+                close = k
+                break
+        if close is None:
+            j += 1
+            continue
+        out.append(joined[pos:s])
+        out_owner.extend(owner[pos:s])
+        out.append("CODE")
+        out_owner.extend([owner[s]] * 4)
+        pos = runs[close][1]
+        j = close + 1
+    out.append(joined[pos:])
+    out_owner.extend(owner[pos:])
+    return "".join(out), out_owner
+
+
+def split_sentences(text, start, end):
+    """Return (begin, end) offsets of the sentences in text[start:end]."""
+    spans = []
+    begin = start
+    for m in SENTENCE_END.finditer(text, start, end):
+        if text[m.start()] == ".":
+            before = text[:m.start()]
+            if ABBREV.search(before):
+                continue
+            if ETC.search(before):
+                rest = text[m.end():end].lstrip(" \t")
+                if rest and not rest[0].isupper():
+                    continue
+        spans.append((begin, m.end()))
+        begin = m.end()
+    if begin < end:
+        spans.append((begin, end))
+    return spans
+
+
+def words_in(segment):
+    found = []
+    for m in re.finditer(r"[^ \t]+", segment):
+        if any(c.isalnum() for c in m.group()):
+            found.append(m.start())
+    return found
+
+
+def phrase_pattern(form):
+    body = " +".join(re.escape(w) for w in form.split())
+    return re.compile(r"(?<![^\W_])(?<!-)(?a:(?i:" + body + r"))(?![^\W_])(?!-)")
+
+
+def read_names(path):
+    """Returns the (use, avoid) form lists of a names file; raises ValueError."""
+    with open(path, encoding="utf-8-sig", newline="") as fh:
+        lines = fh.read().split("\n")
+    pairs = []
+    for n, line in enumerate(lines, 1):
+        line = line.rstrip()
+        if not line or line.lstrip().startswith("#"):
+            continue
+        cols = line.split("\t")
+        if len(cols) != 2:
+            raise ValueError(f"{path}:{n}: want two columns separated by one tab, "
+                             f"found {len(cols)}")
+        sides = [[f.strip() for f in c.split("|") if f.strip()] for c in cols]
+        if not all(sides):
+            raise ValueError(f"{path}:{n}: a column has no forms")
+        pairs.append((sides[0], sides[1]))
+    return pairs
+
+
+def git_path(flag):
+    try:
+        out = subprocess.run(["git", "rev-parse", flag], capture_output=True,
+                             text=True, check=True).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return os.path.abspath(out) if out else None
+
+
+def find_names():
+    """Returns the per-repo names file, or None. A linked worktree lacks the
+    untracked files of the main worktree, so the main worktree is tried too."""
+    top = git_path("--show-toplevel")
+    if top is None:
+        return None
+    candidates = [os.path.join(top, NAMES_FILE)]
+    common = git_path("--git-common-dir")
+    if common and os.path.basename(common) == ".git":
+        candidates.append(os.path.join(os.path.dirname(common), NAMES_FILE))
+    for c in candidates:
+        if os.path.isfile(c):
+            return c
+    return None
+
+
+def check_file(text, notes, patterns):
+    findings = []
+    prepared = []
+    for index, (joined, owner) in enumerate(read_blocks(text)):
+        stripped = joined.strip(" \t")
+        if not stripped or LINK_ONLY.fullmatch(stripped):
+            continue
+        joined, owner = replace_code(joined, owner)
+        prepared.append((joined, owner))
+        lead_end = 0
+        if notes and joined.startswith("**"):
+            close = joined.find("**", 2)
+            if close != -1:
+                lead_end = close + 2
+        spans = []
+        if lead_end:
+            spans.append((0, lead_end, False))
+            spans.extend((a, b, True) for a, b in split_sentences(joined, lead_end, len(joined)))
+        else:
+            spans.extend((a, b, True) for a, b in split_sentences(joined, 0, len(joined)))
+        for a, b, measured in spans:
+            segment = joined[a:b]
+            positions = words_in(segment)
+            if not positions:
+                continue
+            line = owner[a + positions[0]]
+            if measured and len(positions) > MAX_WORDS:
+                findings.append((line, 0, index, a,
+                                 f"sentence over {MAX_WORDS} words: {len(positions)} words"))
+            for m in HEDGE.finditer(segment):
+                findings.append((line, 1, index, a + m.start(),
+                                 f"hedging word: {m.group()}"))
+            for m in DATA_ACTOR.finditer(segment):
+                middle = m.group(2)
+                if middle and middle.lower() in SUBJECT_WORDS:
+                    continue
+                if (m.group(3).lower() in NOUN_VERBS
+                        and not OBJECT_WORD.match(segment, m.end())):
+                    continue
+                findings.append((owner[a + m.start()], 2, index, a + m.start(),
+                                 f"data as actor: {m.group(0)}"))
+    for left, right in patterns:
+        first = []
+        for side in (left, right):
+            best = None
+            for form, pattern in side:
+                for bi, (joined, owner) in enumerate(prepared):
+                    m = pattern.search(joined)
+                    if m:
+                        key = (bi, m.start())
+                        if best is None or key < best[0]:
+                            best = (key, form, owner[m.start()])
+                        break
+            first.append(best)
+        if first[0] and first[1]:
+            line = min(first[0][2], first[1][2])
+            findings.append((line, 3, 0, 0,
+                             f"two names for one thing: {first[0][1]} (line {first[0][2]}), "
+                             f"{first[1][1]} (line {first[1][2]})"))
+    findings.sort(key=lambda f: f[:4])
+    return findings
+
+
+def main():
+    if "--help" in args:
+        sys.stdout.write(USAGE)
+        return 0
+    notes = False
+    names = None
+    files = []
+    it = iter(args)
+    for a in it:
+        if a == "--notes":
+            notes = True
+        elif a == "--names":
+            names = next(it, None)
+            if names is None or names.startswith("-"):
+                sys.stderr.write(f"prose-check: --names needs a file\n{USAGE}")
+                return 2
+        elif a.startswith("-"):
+            sys.stderr.write(f"prose-check: unknown option: {a}\n{USAGE}")
+            return 2
+        else:
+            files.append(a)
+    if not files:
+        sys.stderr.write(f"prose-check: no file given\n{USAGE}")
+        return 2
+    if names is None:
+        names = find_names()
+    pairs = None
+    if names is not None:
+        try:
+            pairs = read_names(names)
+        except UnicodeDecodeError:
+            sys.stderr.write(f"prose-check: {names}: not valid UTF-8\n")
+            return 2
+        except ValueError as err:
+            sys.stderr.write(f"prose-check: {err}\n")
+            return 2
+        except OSError as err:
+            sys.stderr.write(f"prose-check: {names}: {err.strerror or err}\n")
+            return 2
+    else:
+        sys.stdout.write(f"prose-check: no {NAMES_FILE}; name check skipped\n")
+    patterns = [
+        ([(f, phrase_pattern(f)) for f in left], [(f, phrase_pattern(f)) for f in right])
+        for left, right in pairs or []
+    ]
+    rc = 0
+    checks = ["sentence over 25 words", "hedging word", "data as actor",
+              "two names for one thing"]
+    if pairs is None:
+        checks = checks[:3]
+    for path in files:
+        try:
+            with open(path, encoding="utf-8-sig") as fh:
+                text = fh.read()
+        except UnicodeDecodeError:
+            sys.stderr.write(f"prose-check: {path}: not valid UTF-8\n")
+            rc = 2
+            continue
+        except OSError as err:
+            sys.stderr.write(f"prose-check: {path}: {err.strerror or err}\n")
+            rc = 2
+            continue
+        findings = check_file(text, notes, patterns)
+        counts = [0, 0, 0, 0]
+        for line, check, _, _, message in findings:
+            counts[check] += 1
+            sys.stdout.write(f"{path}:{line}: {message}\n")
+        for name, count in zip(checks, counts):
+            sys.stdout.write(f"{path}: {name}: {count}\n")
+    return rc
+
+
+sys.exit(main())
+PY
