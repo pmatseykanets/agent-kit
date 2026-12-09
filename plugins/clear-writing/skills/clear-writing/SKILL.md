@@ -125,6 +125,8 @@ Run them in order on the final draft. Write the draft to a file first (a commit 
    A file with parts for different profiles gets one launch per part, each with its line range and that part's PROFILE, READER and QUESTION.
 
    Rewrite every FLAGGED sentence, or keep it for a reason you can state. A flag on a correct technical term, or on a fragment a template asks for, is dropped. With the user profile, a flag on a word only the team uses stands.
+
+   A line that says `unexplained:` lists labels and names the text never says the meaning of. For each, say what it is where it first appears, or write the fact in its place (rule 10). Keep one as it is only when the repo's code or docs define it and the profile's reader has the repo.
 4. **Fix, then run prose-check again.**
 
 ## Names file
