@@ -32,7 +32,8 @@ the line range of each part, for a spoken-check launch per part:
 score runs prose-check on draft.md and reads the output files of spoken-check
 runs on it. It prints, for each check, how many sentences of each kind the
 check flagged. A gold sentence counts as strict when a spoken run flagged it
-and none of its rewrites keeps the quoted phrase. report.md lists each gold
+and none of its rewrites keeps the quoted phrase, or when the run reported
+"unexplained:" with a name that is part of the phrase. report.md lists each gold
 sentence with its result, and the after sentences every run flagged.
 
 Without --dir the directory is $XDG_DATA_HOME/agent-kit/bench, or
@@ -49,6 +50,7 @@ KINDS = ("gold", "before", "after")
 MIN_SENTENCE_WORDS = 6
 FLAGGED_LINE = re.compile(r"^[ \t>*-]*L(\d+)[^|]*\|(.*)$")
 FINDING = re.compile(r"^draft\.md:(\d+): (.*)$")
+UNEXPLAINED = re.compile(r"unexplained:(.*)", re.IGNORECASE)
 MARKUP_START = re.compile(r"^(?:[#|>]+[ \t]*)+")
 
 
@@ -176,8 +178,18 @@ def score(directory, outputs):
     runs = [spoken_flags(p) for p in outputs]
 
     def strict(run, record):
-        rewrites = run.get(record["line"])
-        return bool(rewrites) and all(squash(record["phrase"]) not in squash(w) for w in rewrites)
+        phrase = squash(record["phrase"])
+        rewrites = []
+        for entry in run.get(record["line"], []):
+            m = UNEXPLAINED.match(entry)
+            if not m:
+                rewrites.append(entry)
+                continue
+            for name in m.group(1).split(";"):
+                name = squash(name.strip(" \t.,:\"'`"))
+                if name and (name in phrase or phrase in name):
+                    return True
+        return bool(rewrites) and all(phrase not in squash(w) for w in rewrites)
 
     def cells(flagged, is_strict):
         out = []

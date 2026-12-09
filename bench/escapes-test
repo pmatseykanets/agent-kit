@@ -203,6 +203,23 @@ same s2-summary "$(
 same s2-report '- escape | see W3 | undefined label | The quota rule follows the earlier ruling, see W3.' \
   "$(grep '^- escape' "$D/report.md")"
 
+# score: a flag that names an unexplained label is strict only when the label is in the phrase
+begin
+bash "$here/escapes" draft --dir "$D" --pairs 0 >/dev/null 2>&1
+cat >"$D/run1.md" <<EOF
+FLAGGED
+L$(line_of gold g1) | "The broker parks the ticket until a clerk is free." | unexplained: the clerk
+L$(line_of gold g2) | "The quota rule follows the earlier ruling, see W3." | unexplained: the earlier ruling; W3
+EOF
+out="$(bash "$here/escapes" score --dir "$D" "$D/run1.md" 2>&1)"
+same s4-summary "$(
+  echo "escapes: 2 sentences (2 gold, 0 before, 0 after), 1 spoken runs"
+  row check gold strict before after
+  row prose-check 0/2 - 0/0 0/0
+  row 'spoken 1' 2/2 1/2 0/0 0/0
+  echo "report: $D/report.md"
+)" "$out"
+
 # score: without spoken-check outputs only prose-check is counted
 begin
 bash "$here/escapes" draft --dir "$D" >/dev/null 2>&1
