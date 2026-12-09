@@ -12,7 +12,6 @@
       "name": "clear-writing",
       "source": "./plugins/clear-writing",
       "description": "Sentence rules, AI tells and prose checks for text another person reads: commits, issues, PRs, advisories, docs, designs.",
-      "version": "0.1.0",
       "category": "productivity"
     }
   ]

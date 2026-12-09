@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# Usage: bash scripts/check-versions [<base-commit>]
+# Checks that each plugin's Claude Code and Codex manifests carry the same
+# semver version. With a base commit, also checks that every plugin whose files
+# changed since that commit has a higher version. Changes to test scripts
+# (files whose name ends in -test) need no new version.
+set -euo pipefail
+python3 -I - "$@" <<'PY'
+import json
+import os
+import re
+import subprocess
+import sys
+
+SEMVER = re.compile(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)")
+MANIFESTS = (".claude-plugin/plugin.json", ".codex-plugin/plugin.json")
+
+
+def git(*args):
+    return subprocess.run(["git", *args], capture_output=True, text=True)
+
+
+def version_at(text, where):
+    v = json.loads(text).get("version")
+    if not isinstance(v, str) or not SEMVER.fullmatch(v):
+        sys.exit(f"check-versions: {where}: version {v!r} is not X.Y.Z")
+    return tuple(int(p) for p in v.split(".")), v
+
+
+base = sys.argv[1] if len(sys.argv) > 1 else ""
+if base and (set(base) == {"0"} or git("cat-file", "-e", f"{base}^{{commit}}").returncode):
+    print(f"check-versions: base {base} is not a known commit; change check skipped")
+    base = ""
+
+failed = False
+for plugin in sorted(os.listdir("plugins")):
+    root = os.path.join("plugins", plugin)
+    found = {}
+    for m in MANIFESTS:
+        path = os.path.join(root, m)
+        with open(path, encoding="utf-8") as f:
+            found[path] = version_at(f.read(), path)
+    versions = {v for _, v in found.values()}
+    if len(versions) != 1:
+        print(f"{plugin}: manifests disagree: " +
+              ", ".join(f"{p} has {v}" for p, (_, v) in found.items()))
+        failed = True
+        continue
+    current_tuple, current = next(iter(found.values()))
+    if not base:
+        print(f"{plugin}: {current}")
+        continue
+    changed = [p for p in git("diff", "--name-only", base, "HEAD", "--", root).stdout.split()
+               if not os.path.basename(p).endswith("-test")]
+    if not changed:
+        print(f"{plugin}: {current}, no changes since {base[:12]}")
+        continue
+    old = git("show", f"{base}:{root}/{MANIFESTS[0]}")
+    if old.returncode:
+        print(f"{plugin}: {current}, new plugin")
+        continue
+    old_tuple, old_v = version_at(old.stdout, f"{base[:12]}:{root}/{MANIFESTS[0]}")
+    if current_tuple <= old_tuple:
+        print(f"{plugin}: files changed since {base[:12]} but version {current} is not higher than {old_v}:")
+        for p in changed:
+            print(f"  {p}")
+        failed = True
+    else:
+        print(f"{plugin}: {old_v} -> {current}")
+
+sys.exit(1 if failed else 0)
+PY

@@ -67,6 +67,17 @@ plugins/<plugin>/
   skills/<skill>/SKILL.md           Agent Skills format, shared by all three
 ```
 
+## Releasing a plugin
+
+Each plugin has its own version, in semver form, in its two manifests. Claude Code users receive a change only when that version goes up.
+
+1. Change the files under `plugins/<plugin>/`.
+2. Raise `version` in `.claude-plugin/plugin.json` and `.codex-plugin/plugin.json` to the same new value. Changes to test scripts alone (files whose name ends in `-test`) need no new version.
+3. Push to `main`. CI fails when the two manifests disagree, or when plugin files changed and the version did not go up.
+4. Tag the release: `claude plugin tag plugins/<plugin> --push`. It creates and pushes the tag `<plugin>--v<version>`.
+
+Run `bash scripts/check-versions <commit>` to make the same check locally against an earlier commit.
+
 ## Tests
 
 ```
