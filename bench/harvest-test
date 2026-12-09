@@ -234,6 +234,22 @@ EOF
 tables t.md >/dev/null 2>&1
 same t5-fragments False "$(fields "$T" before_sentence)"
 
+# the text of the same reply before the sentence is kept as context, by paragraph
+begin
+rec s.jsonl assistant "$(printf 'Plan for the\nweek.\n\nFirst we drain the pool. The reconciler shepherds each idle lease back. Then it sleeps.')"
+rec s.jsonl user 'what does "shepherds each idle lease" mean'
+chat s.jsonl >/dev/null 2>&1
+same c10-context "$(printf 'Plan for the week.\n\nFirst we drain the pool.')" \
+  "$(python3 -I -c 'import json,sys; print(json.loads(open(sys.argv[1]).readline())["context"])' "$C")"
+same c10-sentence 'The reconciler shepherds each idle lease back.' "$(fields "$C" sentence)"
+
+# a sentence that opens the reply has no context
+begin
+rec s.jsonl assistant 'The reconciler shepherds each idle lease back. Then it sleeps.'
+rec s.jsonl user 'what does "shepherds each idle lease" mean'
+chat s.jsonl >/dev/null 2>&1
+same c11-context '' "$(fields "$C" context)"
+
 # a request to explain, elaborate on or define a quote is a question about its meaning
 begin
 rec s.jsonl assistant 'The valve remembers the last tide. The pump files a grievance. The float keeps the ledger.'

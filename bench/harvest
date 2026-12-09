@@ -20,7 +20,8 @@ USAGE = f"""usage: bash {script} chat [--out <dir>] <session.jsonl or directory>
 chat reads Claude Code session files. For each message the user typed that
 quotes, in double quotes, text the agent wrote earlier in the session, it
 writes one candidate to chat-candidates.jsonl: the quoted phrase, the sentence
-it came from, the user's message and two hints (asks_meaning, wording_word).
+it came from, the text of the same reply before that sentence (context), the
+user's message and two hints (asks_meaning, wording_word).
 A directory stands for the .jsonl files directly inside it.
 
 tables reads Markdown review tables that have a column for the text before
@@ -40,10 +41,12 @@ sys.stderr.reconfigure(encoding="utf-8", errors="surrogateescape")
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(script)))
 LOOKBACK = 400
 MAX_SENTENCE = 600
+MAX_CONTEXT = 2000
 
 CURLY = {0x201C: '"', 0x201D: '"', 0x2018: "'", 0x2019: "'"}
 QUOTED = re.compile(r'"([^"\n]{3,300})"')
 SENTENCE_END = re.compile(r"[.?!][*_)\"']*(?=\s|$)")
+PARAGRAPH_BREAK = re.compile(r"\n[ \t]*\n")
 HARD_BREAK = re.compile(r"\n[ \t]*\n|\n(?=[ \t]*(?:[-*+>#|]|\d+[.)])[ \t])")
 ASKS_MEANING = re.compile(
     r"\b(?:means?|meaning|what (?:is|are|does|do)|unclear|confusing|understand"
@@ -99,7 +102,7 @@ def typed_text(record):
 
 
 def sentence_at(text, start, end):
-    """Return the sentence of text that holds text[start:end]."""
+    """Return the sentence of text that holds text[start:end], and the text before it."""
     left = 0
     for pattern in (SENTENCE_END, HARD_BREAK):
         for m in pattern.finditer(text, 0, start):
@@ -109,7 +112,14 @@ def sentence_at(text, start, end):
         m = pattern.search(text, end)
         if m:
             right = min(right, getattr(m, edge)())
-    return " ".join(text[left:right].split())[:MAX_SENTENCE]
+    before = text[:left]
+    if len(before) > MAX_CONTEXT:
+        before = before[-MAX_CONTEXT:]
+        cut = PARAGRAPH_BREAK.search(before)
+        before = before[cut.end():] if cut else ""
+    paragraphs = [" ".join(p.split()) for p in PARAGRAPH_BREAK.split(before)]
+    return (" ".join(text[left:right].split())[:MAX_SENTENCE],
+            "\n\n".join(p for p in paragraphs if p))
 
 
 def session_files(paths):
@@ -167,6 +177,7 @@ def read_chat(paths):
                         if not m:
                             continue
                         seen.add((phrase.lower(), message))
+                        sentence, context = sentence_at(text, m.start(), m.end())
                         records.append({
                             "id": digest(session, message, phrase),
                             "source": "chat",
@@ -174,7 +185,8 @@ def read_chat(paths):
                             "session": session,
                             "origin": origin,
                             "phrase": phrase,
-                            "sentence": sentence_at(text, m.start(), m.end()),
+                            "sentence": sentence,
+                            "context": context,
                             "remark": message,
                             "asks_meaning": bool(ASKS_MEANING.search(rest)),
                             "wording_word": bool(WORDING_WORD.search(rest)),

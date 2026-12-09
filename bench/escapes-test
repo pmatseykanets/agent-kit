@@ -87,23 +87,24 @@ out="$(bash "$here/escapes" draft --dir "$D" 2>&1)"
 same d1-rc 0 $?
 same d1-summary "$(printf '%s\n%s' \
   "escapes: 6 sentences (2 gold, 2 before, 2 after) in $D/draft.md" \
-  "gold: lines 1-3, before and after: lines 5-11")" "$out"
-same d1-gold-first "1 3" "$(echo $(line_of gold g1; line_of gold g2) | tr ' ' '\n' | sort -n | tr '\n' ' ' | sed 's/ $//')"
+  "gold: lines 1-7, before and after: lines 9-15")" "$out"
+same d1-gold-first "3 7" "$(echo $(line_of gold g1; line_of gold g2) | tr ' ' '\n' | sort -n | tr '\n' ' ' | sed 's/ $//')"
 same d1-kinds "$(printf 'after r1\nafter r2\nbefore r1\nbefore r2\ngold g1\ngold g2')" \
   "$(python3 -I -c 'import json,sys
 for l in open(sys.argv[1]):
     o = json.loads(l); print(o["kind"], o["id"])' "$D/draft-map.jsonl" | sort)"
 same d1-text 'The broker parks the ticket until a clerk is free.' \
   "$(sed -n "$(line_of gold g1)p" "$D/draft.md")"
-same d1-paragraphs 6 "$(grep -c . "$D/draft.md")"
-same d1-blank-between 5 "$(grep -c '^$' "$D/draft.md")"
+same d1-headings "$(printf '## Text 1\n## Text 2')" "$(grep '^## ' "$D/draft.md")"
+same d1-paragraphs 8 "$(grep -c . "$D/draft.md")"
+same d1-blank-between 7 "$(grep -c '^$' "$D/draft.md")"
 
 # draft: --pairs limits the pairs; 0 leaves only the catches
 begin
 out="$(bash "$here/escapes" draft --dir "$D" --pairs 0 2>&1)"
 same d2-summary "$(printf '%s\n%s' \
   "escapes: 2 sentences (2 gold, 0 before, 0 after) in $D/draft.md" \
-  "gold: lines 1-3")" "$out"
+  "gold: lines 1-7")" "$out"
 
 # draft: the order does not change between runs
 begin
@@ -111,6 +112,29 @@ bash "$here/escapes" draft --dir "$D" >/dev/null 2>&1
 first="$(cat "$D/draft.md")"
 bash "$here/escapes" draft --dir "$D" >/dev/null 2>&1
 same d3-stable "$first" "$(cat "$D/draft.md")"
+
+# draft: a catch is shown after the text that came before it; score reads only the catch
+begin
+rm "$D/chat-candidates.jsonl"
+json "$D/chat-candidates.jsonl" id=g1 phrase='parks the ticket' \
+  sentence='The broker parks the ticket until a clerk is free.' \
+  context=$'Opening note.\n\nThe desk opens at nine.'
+out="$(bash "$here/escapes" draft --dir "$D" --pairs 0 2>&1)"
+same d5-summary "$(printf '%s\n%s' \
+  "escapes: 1 sentences (1 gold, 0 before, 0 after) in $D/draft.md" \
+  "gold: lines 1-7")" "$out"
+same d5-draft "$(printf '%s\n\n%s\n\n%s\n\n%s' '## Text 1' 'Opening note.' \
+  'The desk opens at nine.' 'The broker parks the ticket until a clerk is free.')" \
+  "$(cat "$D/draft.md")"
+printf 'FLAGGED\nL5 | "The desk opens at nine." | The desk opens at 9.\n' >"$D/run1.md"
+out="$(bash "$here/escapes" score --dir "$D" "$D/run1.md" 2>&1)"
+same d5-score "$(
+  echo "escapes: 1 sentences (1 gold, 0 before, 0 after), 1 spoken runs"
+  row check gold strict before after
+  row prose-check 0/1 - 0/0 0/0
+  row 'spoken 1' 0/1 0/1 0/0 0/0
+  echo "report: $D/report.md"
+)" "$out"
 
 # draft: without verdicts there is no confirmed catch to draft from
 begin

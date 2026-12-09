@@ -19,9 +19,10 @@ USAGE = f"""usage: bash {script} draft [--dir <dir>] [--pairs <n>]
        bash {script} score [--dir <dir>] [<spoken-check output>...]
 
 draft writes draft.md, one sentence per paragraph, and draft-map.jsonl, which
-says what each line is. The gold sentences come first, then the before and
-after sentences in a fixed mixed order; draft prints the line range of each
-part, for a spoken-check launch per part:
+says what each line is. The gold sentences come first, each under its own
+heading and after the text that came before it in the agent's reply (context).
+Then come the before and after sentences in a fixed mixed order. draft prints
+the line range of each part, for a spoken-check launch per part:
   gold    a candidate from chat-candidates.jsonl that chat-verdicts.jsonl
           marks as a catch (a record with its id and "catch": true)
   before  the text before of a table row whose two texts are whole sentences
@@ -86,6 +87,7 @@ def draft(directory, pairs):
         v = verdicts.get(c["id"])
         if v and v.get("catch") is True:
             items.append({"kind": "gold", "id": c["id"], "text": plain(c["sentence"]),
+                          "context": c.get("context", ""),
                           "phrase": c["phrase"], "class": v.get("class", "")})
     rows_path = os.path.join(directory, "table-rows.jsonl")
     rows = read_jsonl(rows_path) if pairs and os.path.exists(rows_path) else []
@@ -100,23 +102,38 @@ def draft(directory, pairs):
     items.sort(key=lambda i: (i["kind"] != "gold", digest(i["kind"], i["id"])))
     lines = []
     records = []
-    for n, item in enumerate(items):
-        if n:
+
+    def add(text):
+        if lines:
             lines.append("")
-        lines.append(item.pop("text"))
-        records.append(dict(item, line=len(lines)))
+        lines.append(text)
+        return len(lines)
+
+    texts = 0
+    for item in items:
+        text = item.pop("text")
+        context = item.pop("context", "")
+        if item["kind"] == "gold":
+            texts += 1
+            add(f"## Text {texts}")
+            for paragraph in context.split("\n\n"):
+                if plain(paragraph):
+                    records.append({"kind": "context", "id": item["id"],
+                                    "line": add(plain(paragraph))})
+        records.append(dict(item, line=add(text)))
     path = os.path.join(directory, "draft.md")
     write_private(path, "\n".join(lines) + "\n" if lines else "")
     write_private(os.path.join(directory, "draft-map.jsonl"),
                   "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in records))
     counts = {k: sum(1 for r in records if r["kind"] == k) for k in KINDS}
-    sys.stdout.write(f"escapes: {len(records)} sentences ({counts['gold']} gold, "
+    sys.stdout.write(f"escapes: {sum(counts.values())} sentences ({counts['gold']} gold, "
                      f"{counts['before']} before, {counts['after']} after) in {path}\n")
     ranges = []
     for label, kinds in (("gold", ("gold",)), ("before and after", ("before", "after"))):
         at = [r["line"] for r in records if r["kind"] in kinds]
         if at:
-            ranges.append(f"{label}: lines {min(at)}-{max(at)}")
+            first = 1 if label == "gold" else min(at)
+            ranges.append(f"{label}: lines {first}-{max(at)}")
     if ranges:
         sys.stdout.write(", ".join(ranges) + "\n")
     return 0
@@ -148,8 +165,9 @@ def spoken_flags(path):
 
 
 def score(directory, outputs):
-    records = read_jsonl(os.path.join(directory, "draft-map.jsonl"))
-    by_line = {r["line"]: r for r in records}
+    mapped = read_jsonl(os.path.join(directory, "draft-map.jsonl"))
+    by_line = {r["line"]: r for r in mapped}
+    records = [r for r in mapped if r["kind"] in KINDS]
     with open(os.path.join(directory, "draft.md"), encoding="utf-8",
               errors="surrogateescape") as fh:
         text_at = dict(enumerate(fh.read().split("\n"), 1))
