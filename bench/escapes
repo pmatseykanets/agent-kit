@@ -1,0 +1,283 @@
+#!/usr/bin/env bash
+# Usage: bash escapes draft [--dir <dir>] [--pairs <n>]
+#        bash escapes score [--dir <dir>] [<spoken-check output>...]
+# Measures what the clear-writing checks miss on sentences a person objected
+# to. It reads and writes private text in a directory outside this repository.
+set -euo pipefail
+python3 -I - "$0" "$@" <<'PY'
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+
+script = sys.argv[1]
+args = sys.argv[2:]
+
+USAGE = f"""usage: bash {script} draft [--dir <dir>] [--pairs <n>]
+       bash {script} score [--dir <dir>] [<spoken-check output>...]
+
+draft writes draft.md, one sentence per paragraph, and draft-map.jsonl, which
+says what each line is. The gold sentences come first, then the before and
+after sentences in a fixed mixed order; draft prints the line range of each
+part, for a spoken-check launch per part:
+  gold    a candidate from chat-candidates.jsonl that chat-verdicts.jsonl
+          marks as a catch (a record with its id and "catch": true)
+  before  the text before of a table row whose two texts are whole sentences
+  after   the text after of the same row
+--pairs sets how many rows are taken (default 40).
+
+score runs prose-check on draft.md and reads the output files of spoken-check
+runs on it. It prints, for each check, how many sentences of each kind the
+check flagged. A gold sentence counts as strict when a spoken run flagged it
+and none of its rewrites keeps the quoted phrase. report.md lists each gold
+sentence with its result, and the after sentences every run flagged.
+
+Without --dir the directory is $XDG_DATA_HOME/agent-kit/bench, or
+~/.local/share/agent-kit/bench. A directory inside this repository is refused.
+"""
+
+sys.stdout.reconfigure(encoding="utf-8", errors="surrogateescape")
+sys.stderr.reconfigure(encoding="utf-8", errors="surrogateescape")
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(script)))
+PROSE_CHECK = os.path.join(REPO, "plugins", "clear-writing", "skills", "clear-writing",
+                           "scripts", "prose-check")
+KINDS = ("gold", "before", "after")
+MIN_SENTENCE_WORDS = 6
+FLAGGED_LINE = re.compile(r"^[ \t>*-]*L(\d+)[^|]*\|(.*)$")
+FINDING = re.compile(r"^draft\.md:(\d+): (.*)$")
+MARKUP_START = re.compile(r"^(?:[#|>]+[ \t]*)+")
+
+
+def digest(*parts):
+    return hashlib.sha1("\0".join(parts).encode("utf-8", "surrogateescape")).hexdigest()
+
+
+def read_jsonl(path):
+    with open(path, encoding="utf-8", errors="surrogateescape") as fh:
+        return [json.loads(line) for line in fh if line.strip()]
+
+
+def write_private(path, text):
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8", errors="surrogateescape") as fh:
+        fh.write(text)
+
+
+def plain(text):
+    """One line of prose that prose-check reads as a paragraph."""
+    text = MARKUP_START.sub("", " ".join(text.split()))
+    if len(text) > 1 and text[0] == text[-1] == '"' and '"' not in text[1:-1]:
+        text = text[1:-1]
+    return text
+
+
+def squash(text):
+    return " ".join(text.casefold().split())
+
+
+def draft(directory, pairs):
+    candidates = read_jsonl(os.path.join(directory, "chat-candidates.jsonl"))
+    verdicts = {v["id"]: v for v in read_jsonl(os.path.join(directory, "chat-verdicts.jsonl"))}
+    items = []
+    for c in candidates:
+        v = verdicts.get(c["id"])
+        if v and v.get("catch") is True:
+            items.append({"kind": "gold", "id": c["id"], "text": plain(c["sentence"]),
+                          "phrase": c["phrase"], "class": v.get("class", "")})
+    rows_path = os.path.join(directory, "table-rows.jsonl")
+    rows = read_jsonl(rows_path) if pairs and os.path.exists(rows_path) else []
+    usable = [r for r in rows
+              if r.get("kind") == "change" and r.get("before_sentence")
+              and len(plain(r["after"]).split()) >= MIN_SENTENCE_WORDS
+              and plain(r["before"]) != plain(r["after"])]
+    usable.sort(key=lambda r: digest("pair", r["id"]))
+    for r in usable[:pairs]:
+        items.append({"kind": "before", "id": r["id"], "text": plain(r["before"])})
+        items.append({"kind": "after", "id": r["id"], "text": plain(r["after"])})
+    items.sort(key=lambda i: (i["kind"] != "gold", digest(i["kind"], i["id"])))
+    lines = []
+    records = []
+    for n, item in enumerate(items):
+        if n:
+            lines.append("")
+        lines.append(item.pop("text"))
+        records.append(dict(item, line=len(lines)))
+    path = os.path.join(directory, "draft.md")
+    write_private(path, "\n".join(lines) + "\n" if lines else "")
+    write_private(os.path.join(directory, "draft-map.jsonl"),
+                  "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in records))
+    counts = {k: sum(1 for r in records if r["kind"] == k) for k in KINDS}
+    sys.stdout.write(f"escapes: {len(records)} sentences ({counts['gold']} gold, "
+                     f"{counts['before']} before, {counts['after']} after) in {path}\n")
+    ranges = []
+    for label, kinds in (("gold", ("gold",)), ("before and after", ("before", "after"))):
+        at = [r["line"] for r in records if r["kind"] in kinds]
+        if at:
+            ranges.append(f"{label}: lines {min(at)}-{max(at)}")
+    if ranges:
+        sys.stdout.write(", ".join(ranges) + "\n")
+    return 0
+
+
+def prose_findings(directory):
+    """Return {line: [message]} from prose-check on the draft."""
+    run = subprocess.run(["bash", PROSE_CHECK, "draft.md"], cwd=directory,
+                         capture_output=True, text=True)
+    if run.returncode:
+        raise OSError(run.returncode, run.stderr.strip() or "prose-check failed", PROSE_CHECK)
+    found = {}
+    for line in run.stdout.split("\n"):
+        m = FINDING.match(line)
+        if m:
+            found.setdefault(int(m.group(1)), []).append(m.group(2))
+    return found
+
+
+def spoken_flags(path):
+    """Return {line: [rewrite]} from one spoken-check output file."""
+    found = {}
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            m = FLAGGED_LINE.match(line.rstrip("\n"))
+            if m:
+                found.setdefault(int(m.group(1)), []).append(m.group(2).rsplit("|", 1)[-1].strip())
+    return found
+
+
+def score(directory, outputs):
+    records = read_jsonl(os.path.join(directory, "draft-map.jsonl"))
+    by_line = {r["line"]: r for r in records}
+    with open(os.path.join(directory, "draft.md"), encoding="utf-8",
+              errors="surrogateescape") as fh:
+        text_at = dict(enumerate(fh.read().split("\n"), 1))
+    of_kind = {k: [r for r in records if r["kind"] == k] for k in KINDS}
+    prose = prose_findings(directory)
+    runs = [spoken_flags(p) for p in outputs]
+
+    def strict(run, record):
+        rewrites = run.get(record["line"])
+        return bool(rewrites) and all(squash(record["phrase"]) not in squash(w) for w in rewrites)
+
+    def cells(flagged, is_strict):
+        out = []
+        for kind in KINDS:
+            group = of_kind[kind]
+            out.append(f"{sum(1 for r in group if flagged(r))}/{len(group)}")
+            if kind == "gold":
+                out.append("-" if is_strict is None
+                           else f"{sum(1 for r in group if is_strict(r))}/{len(group)}")
+        return out
+
+    def row(name, values):
+        return f"{name:<13}{values[0]:<6}{values[1]:<8}{values[2]:<8}{values[3]}\n"
+
+    counts = ", ".join(f"{len(of_kind[k])} {k}" for k in KINDS)
+    out = [f"escapes: {len(records)} sentences ({counts}), {len(runs)} spoken runs\n",
+           row("check", ["gold", "strict", "before", "after"]),
+           row("prose-check", cells(lambda r: r["line"] in prose, None))]
+    for n, run in enumerate(runs, 1):
+        out.append(row(f"spoken {n}", cells(lambda r: r["line"] in run,
+                                            lambda r: strict(run, r))))
+    if len(runs) > 1:
+        out.append(row("spoken any", cells(lambda r: any(r["line"] in run for run in runs),
+                                           lambda r: any(strict(run, r) for run in runs))))
+        out.append(row("spoken all", cells(lambda r: all(r["line"] in run for run in runs),
+                                           lambda r: all(strict(run, r) for run in runs))))
+    for n, run in enumerate(runs, 1):
+        stray = sum(len(v) for line, v in run.items() if line not in by_line)
+        if stray:
+            out.append(f"spoken {n}: {stray} flagged lines match no sentence\n")
+    if len(runs) > 1:
+        agree = sum(1 for r in records if len({r["line"] in run for run in runs}) == 1)
+        out.append(f"same verdict in every spoken run: {agree} of {len(records)} sentences\n")
+
+    report = ["# Escape report\n", "\n## Gold sentences\n\n"]
+    for r in of_kind["gold"]:
+        hits = sum(1 for run in runs if r["line"] in run)
+        if not runs:
+            state = "unchecked"
+        elif hits:
+            state = f"caught {hits}/{len(runs)}"
+        else:
+            state = "escape"
+        report.append(f"- {state} | {r['phrase']} | {r.get('class', '')} | "
+                      f"{text_at.get(r['line'], '')}\n")
+    report.append("\n## After sentences flagged in every spoken run\n\n")
+    for r in of_kind["after"]:
+        if runs and all(r["line"] in run for run in runs):
+            report.append(f"- L{r['line']} | {text_at.get(r['line'], '')} | "
+                          f"{runs[0][r['line']][0]}\n")
+    report.append("\n## prose-check findings\n\n")
+    for line in sorted(prose):
+        kind = by_line[line]["kind"] if line in by_line else "?"
+        for message in prose[line]:
+            report.append(f"- {kind} L{line}: {message}\n")
+    path = os.path.join(directory, "report.md")
+    write_private(path, "".join(report))
+    out.append(f"report: {path}\n")
+    sys.stdout.write("".join(line.rstrip(" \n") + "\n" for line in out))
+    return 0
+
+
+def inside_repo(path):
+    repo = os.path.realpath(REPO)
+    return os.path.commonpath([repo, os.path.realpath(path)]) == repo
+
+
+def default_dir():
+    base = os.environ.get("XDG_DATA_HOME") or os.path.join(os.path.expanduser("~"), ".local", "share")
+    return os.path.join(base, "agent-kit", "bench")
+
+
+def main():
+    if not args or "--help" in args:
+        sys.stdout.write(USAGE)
+        return 0 if args else 2
+    command = args[0]
+    if command not in ("draft", "score"):
+        sys.stderr.write(f"escapes: unknown command: {command}\n{USAGE}")
+        return 2
+    directory = None
+    pairs = 40
+    paths = []
+    it = iter(args[1:])
+    for a in it:
+        if a == "--dir":
+            directory = next(it, None)
+            if directory is None or directory.startswith("-"):
+                sys.stderr.write(f"escapes: --dir needs a directory\n{USAGE}")
+                return 2
+        elif a == "--pairs" and command == "draft":
+            value = next(it, "")
+            if not value.isdigit():
+                sys.stderr.write(f"escapes: --pairs needs a number\n{USAGE}")
+                return 2
+            pairs = int(value)
+        elif a.startswith("-"):
+            sys.stderr.write(f"escapes: unknown option: {a}\n{USAGE}")
+            return 2
+        else:
+            paths.append(a)
+    if command == "draft" and paths:
+        sys.stderr.write(f"escapes: draft takes no file\n{USAGE}")
+        return 2
+    if directory is None:
+        directory = default_dir()
+    if inside_repo(directory):
+        sys.stderr.write(f"escapes: --dir must be outside {REPO}: harvested text is never "
+                         "written inside this repository\n")
+        return 2
+    try:
+        if command == "draft":
+            return draft(directory, pairs)
+        return score(directory, paths)
+    except OSError as err:
+        sys.stderr.write(f"escapes: {err.filename}: {err.strerror or err}\n")
+        return 2
+
+
+sys.exit(main())
+PY

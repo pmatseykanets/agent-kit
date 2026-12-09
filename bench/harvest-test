@@ -1,0 +1,263 @@
+#!/usr/bin/env bash
+# Usage: bash harvest-test
+# Self-test for harvest. Each case writes invented fixture files into a
+# temporary directory, runs the tool, and compares chosen fields of the output
+# records, the summary on stdout and the exit code with text written here.
+set -u
+here="$(cd "$(dirname "$0")" && pwd)"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+total=0
+failed=0
+
+# rec file kind [name] text: append one session record to a JSONL file.
+# Kinds: user, meta, sidechain, result, assistant, tool (takes a tool name).
+rec() {
+  python3 -I - "$@" <<'PY'
+import json
+import sys
+
+path, kind = sys.argv[1], sys.argv[2]
+text = sys.argv[-1]
+o = {"timestamp": "2026-01-05T10:00:00.000Z"}
+if kind in ("user", "meta", "sidechain"):
+    o.update(type="user", message={"role": "user", "content": text})
+    if kind == "meta":
+        o["isMeta"] = True
+    if kind == "sidechain":
+        o["isSidechain"] = True
+elif kind == "result":
+    o.update(type="user", message={"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": "t1", "content": text}]})
+elif kind == "assistant":
+    o.update(type="assistant", message={"role": "assistant", "content": [
+        {"type": "text", "text": text}]})
+elif kind == "tool":
+    o.update(type="assistant", message={"role": "assistant", "content": [
+        {"type": "tool_use", "id": "t1", "name": sys.argv[3],
+         "input": {"file_path": "/x/notes.md", "content": text}}]})
+with open(path, "a", encoding="utf-8") as f:
+    f.write(json.dumps(o) + "\n")
+PY
+}
+
+# fields file key...: the named fields of each record, tab-separated, one record per line.
+fields() {
+  python3 -I - "$@" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as f:
+    for line in f:
+        o = json.loads(line)
+        print("\t".join(str(o[k]) for k in sys.argv[2:]))
+PY
+}
+
+begin() {
+  rm -rf "$tmp/case" "$tmp/out"
+  mkdir "$tmp/case"
+  cd "$tmp/case" || exit 1
+}
+
+# same label want got: compare two texts.
+same() {
+  total=$((total + 1))
+  if [ "$2" != "$3" ]; then
+    failed=$((failed + 1))
+    echo "FAIL $1"
+    echo "  want: $2"
+    echo "  got:  $3"
+  fi
+}
+
+chat() { bash "$here/harvest" chat --out "$tmp/out" "$@"; }
+tables() { bash "$here/harvest" tables --out "$tmp/out" "$@"; }
+C="$tmp/out/chat-candidates.jsonl"
+T="$tmp/out/table-rows.jsonl"
+
+# a typed message that quotes the agent's reply becomes a candidate
+begin
+rec s.jsonl assistant 'The reconciler shepherds each idle lease back to the pool. Then it sleeps.'
+rec s.jsonl user 'What does "shepherds each idle lease" mean?'
+out="$(chat s.jsonl 2>&1)"
+same c1-rc 0 $?
+same c1-summary "harvest: 1 chat candidates in $C" "$out"
+same c1-record "$(printf '%s\t%s\t%s\t%s\t%s' 2026-01-05 s reply \
+  'shepherds each idle lease' 'The reconciler shepherds each idle lease back to the pool.')" \
+  "$(fields "$C" date session origin phrase sentence)"
+same c1-remark 'What does "shepherds each idle lease" mean?' "$(fields "$C" remark)"
+same c1-hints "True	False" "$(fields "$C" asks_meaning wording_word)"
+
+# a quote the agent never wrote is the user's own text: no candidate
+begin
+rec s.jsonl assistant 'The reconciler returns each idle lease to the pool.'
+rec s.jsonl user 'I would call it "the lease sweeper" instead.'
+out="$(chat s.jsonl 2>&1)"
+same c2-summary "harvest: 0 chat candidates in $C" "$out"
+same c2-empty "" "$(cat "$C")"
+
+# text the agent wrote through a tool counts, and names the tool
+begin
+rec s.jsonl tool Write 'Each worker inherits the parked budget of its parent.'
+rec s.jsonl user 'this wording is odd: "inherits the parked budget"'
+chat s.jsonl >/dev/null 2>&1
+same c3-record "$(printf '%s\t%s\t%s' tool:Write 'inherits the parked budget' \
+  'Each worker inherits the parked budget of its parent.')" \
+  "$(fields "$C" origin phrase sentence)"
+same c3-hints "False	True" "$(fields "$C" asks_meaning wording_word)"
+
+# only messages the user typed are read: meta, sidechain and tool results are not
+begin
+rec s.jsonl assistant 'The cache forgives one late write per shard.'
+rec s.jsonl meta 'note "forgives one late write" here'
+rec s.jsonl sidechain 'what is "forgives one late write"?'
+rec s.jsonl result 'output "forgives one late write"'
+rec s.jsonl user '<command-name>/x</command-name> "forgives one late write"'
+out="$(chat s.jsonl 2>&1)"
+same c4-summary "harvest: 0 chat candidates in $C" "$out"
+
+# a quote matches across a line wrap and with curly quotes
+begin
+rec s.jsonl assistant "$(printf 'The planner borrows spare\ncapacity from the night shift. It returns it at dawn.')"
+rec s.jsonl user 'why “borrows spare capacity”?'
+chat s.jsonl >/dev/null 2>&1
+same c5-record "$(printf '%s\t%s' 'borrows spare capacity' \
+  'The planner borrows spare capacity from the night shift.')" \
+  "$(fields "$C" phrase sentence)"
+
+# the most recent text that has the quote supplies the sentence
+begin
+rec s.jsonl assistant 'Old draft: the gateway escorts every request.'
+rec s.jsonl assistant 'New draft: the gateway escorts every request to a worker.'
+rec s.jsonl user '"escorts every request" sounds strange'
+chat s.jsonl >/dev/null 2>&1
+same c6-sentence 'New draft: the gateway escorts every request to a worker.' "$(fields "$C" sentence)"
+
+# one message with two quotes gives two candidates; a repeated message gives no more
+begin
+rec s.jsonl assistant 'The loader paints the index green. The index then naps until noon.'
+rec s.jsonl user '"paints the index green" and "naps until noon" are both unclear'
+rec s.jsonl user '"paints the index green" and "naps until noon" are both unclear'
+out="$(chat s.jsonl 2>&1)"
+same c7-summary "harvest: 2 chat candidates in $C" "$out"
+same c7-phrases "$(printf '%s\n%s' 'paints the index green' 'naps until noon')" "$(fields "$C" phrase)"
+
+# a directory argument reads every session file in it; each candidate has its own id
+begin
+mkdir d
+rec d/a.jsonl assistant 'The router adopts orphaned routes.'
+rec d/a.jsonl user 'what is "adopts orphaned routes"'
+rec d/b.jsonl assistant 'The sink swallows late events.'
+rec d/b.jsonl user 'what does "swallows late events" mean'
+out="$(chat d 2>&1)"
+same c8-summary "harvest: 2 chat candidates in $C" "$out"
+same c8-sessions "$(printf 'a\nb')" "$(fields "$C" session)"
+same c8-ids 2 "$(fields "$C" id | sort -u | wc -l | tr -d ' ')"
+
+# a table with today and proposed columns gives one row per line
+begin
+cat >t.md <<'EOF'
+# Review
+
+| # | where | today | proposed | why |
+|---|---|---|---|---|
+| 1 | :4 | The daemon babysits the queue until it drains completely. | The daemon watches the queue until it is empty. | figure of speech |
+| 2 | :9 | "queue nanny" | "queue watcher" | coined |
+EOF
+out="$(tables t.md 2>&1)"
+same t1-rc 0 $?
+same t1-summary "harvest: 2 table rows in $T" "$out"
+same t1-rows "$(printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n%s\t%s\t%s\t%s\t%s\t%s\t%s' \
+  t.md 1 :4 'The daemon babysits the queue until it drains completely.' \
+  'The daemon watches the queue until it is empty.' 'figure of speech' True \
+  t.md 2 :9 '"queue nanny"' '"queue watcher"' coined False)" \
+  "$(fields "$T" file row where before after why before_sentence)"
+same t1-kind "$(printf 'change\nchange')" "$(fields "$T" kind)"
+
+# other header names map to the same fields; a table without both texts is skipped
+begin
+cat >t.md <<'EOF'
+| # | original | final | follows |
+|---|---|---|---|
+| 7 | The probe tastes each endpoint twice. | The probe requests each endpoint twice. | rule 3 |
+
+| # | rule | where | count |
+|---|---|---|---|
+| 1 | plain verbs | :3 | 4 |
+
+| # | unit | today | proposed |
+|---|---|---|---|
+| 8 | help text | the knob | the setting |
+EOF
+tables t.md >/dev/null 2>&1
+same t2-rows "$(printf '%s\t%s\t%s\t%s\t%s\n%s\t%s\t%s\t%s\t%s' \
+  7 '' 'The probe tastes each endpoint twice.' 'The probe requests each endpoint twice.' 'rule 3' \
+  8 'help text' 'the knob' 'the setting' '')" \
+  "$(fields "$T" row where before after why)"
+
+# a pipe inside a code span or after a backslash stays in its cell
+begin
+cat >t.md <<'EOF'
+| # | where | today | proposed | why |
+|---|---|---|---|---|
+| 1 | :2 | run `a | b` then wait | run `a | b`, then wait | comma |
+| 2 | :3 | left \| right | left or right | symbol |
+EOF
+tables t.md >/dev/null 2>&1
+same t3-rows "$(printf '%s\t%s\n%s\t%s' \
+  'run `a | b` then wait' 'run `a | b`, then wait' 'left | right' 'left or right')" \
+  "$(fields "$T" before after)"
+
+# a row the user marked carries the mark; a row that stays is kind keep
+begin
+cat >t.md <<'EOF'
+| # | where | today | proposed | why |
+|---|---|---|---|---|
+| 1 | :2 (your choice) | the knob | the setting | coined |
+| 2 | :3 | the dial | the control (user edit) | coined |
+| 3 | :4 | the lever | the handle | coined |
+| 4 | :5 | the composite view | stays | the docs use it |
+EOF
+tables t.md >/dev/null 2>&1
+same t4-marks "$(printf '%s\t%s\n%s\t%s\n%s\t%s\n%s\t%s' \
+  'your choice' change 'user edit' change '' change '' keep)" \
+  "$(fields "$T" user_mark kind)"
+
+# a list of quoted fragments is not a sentence, however many words it has
+begin
+cat >t.md <<'EOF'
+| # | where | today | proposed | why |
+|---|---|---|---|---|
+| 1 | :2, :8 | "the knob", "turn the big knob", "knob settings page" | "the setting", "change the setting", "settings page" | coined |
+EOF
+tables t.md >/dev/null 2>&1
+same t5-fragments False "$(fields "$T" before_sentence)"
+
+# a request to explain, elaborate on or define a quote is a question about its meaning
+begin
+rec s.jsonl assistant 'The valve remembers the last tide. The pump files a grievance. The float keeps the ledger.'
+rec s.jsonl user 'elaborate on "remembers the last tide"'
+rec s.jsonl user 'Explain "files a grievance"'
+rec s.jsonl user 'pull the definition of "keeps the ledger"'
+chat s.jsonl >/dev/null 2>&1
+same c9-hints "$(printf 'True\nTrue\nTrue')" "$(fields "$C" asks_meaning)"
+
+# the output directory may not be inside this repository
+begin
+rec s.jsonl assistant 'x'
+out="$(bash "$here/harvest" chat --out "$here/out" s.jsonl 2>&1)"
+same g1-rc 2 $?
+same g1-message "harvest: --out must be outside $(cd "$here/.." && pwd): harvested text is never written inside this repository" "$out"
+same g1-nothing-written no "$([ -e "$here/out" ] && echo yes || echo no)"
+
+# input errors exit 2
+begin
+out="$(chat missing.jsonl 2>&1)"
+same e1-rc 2 $?
+same e1-message "harvest: missing.jsonl: No such file or directory" "$out"
+out="$(bash "$here/harvest" frobnicate 2>&1 | head -n 1)"
+same e2-message "harvest: unknown command: frobnicate" "$out"
+
+echo "$failed of $total failed"
+[ "$failed" = 0 ]

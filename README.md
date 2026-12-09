@@ -84,6 +84,20 @@ Run `bash scripts/check-versions <commit>` to make the same check locally agains
 make test
 ```
 
+## Measuring what the checks miss
+
+The scripts in `bench/` measure clear-writing on sentences a person already objected to. They belong to no plugin and need the same `bash` and Python as `prose-check`.
+
+The sentences come from your own work, so every file the scripts write is private. They write to `~/.local/share/agent-kit/bench` (or under `$XDG_DATA_HOME`) and refuse a directory inside this repository. Never commit their output.
+
+1. Collect candidates. `bash bench/harvest chat ~/.claude/projects/<project>` reads Claude Code session files and keeps each message you typed that quotes the agent's own text. `bash bench/harvest tables <file>...` reads Markdown review tables that have a column for the text before and the text after.
+2. Sort the candidates. Ask an agent: "Read `bench/classify-prompt.md` and follow it. Directory: `<the directory>`." It marks the quotes you could not follow or whose wording you objected to. Read its verdicts once and correct them.
+3. `bash bench/escapes draft` writes `draft.md`: the confirmed catches mixed with before and after sentences from the tables.
+4. Run the spoken check of clear-writing on `draft.md`. `draft` prints the line range of the catches and of the table sentences; launch each range with the profile its text was written for. Put the outputs of one run in one file. Three runs show how much two runs disagree.
+5. `bash bench/escapes score <output>...` prints how many sentences of each kind `prose-check` and each spoken run flagged, and writes `report.md` with the catches no run flagged.
+
+A check is useful when it flags the catches and the before sentences, and leaves the after sentences alone. Run the same steps after a change to the skill and compare the numbers.
+
 ## License
 
 MIT. See [LICENSE](LICENSE) and each plugin's `THIRD_PARTY_NOTICES.md`.

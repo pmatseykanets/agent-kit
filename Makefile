@@ -1,4 +1,4 @@
-TESTS := $(wildcard plugins/*/skills/*/scripts/*-test)
+TESTS := $(wildcard plugins/*/skills/*/scripts/*-test) $(wildcard bench/*-test)
 
 .PHONY: test
 test:

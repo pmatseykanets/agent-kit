@@ -1,0 +1,207 @@
+#!/usr/bin/env bash
+# Usage: bash escapes-test
+# Self-test for escapes. Each case writes invented records into a temporary
+# directory, runs the tool, and compares the summary on stdout, chosen fields
+# of the files it writes and the exit code with text written here.
+set -u
+here="$(cd "$(dirname "$0")" && pwd)"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+total=0
+failed=0
+# Git must not find a names file above the fixtures.
+unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE
+export GIT_CEILING_DIRECTORIES="$tmp"
+D="$tmp/data"
+
+same() {
+  total=$((total + 1))
+  if [ "$2" != "$3" ]; then
+    failed=$((failed + 1))
+    echo "FAIL $1"
+    echo "  want: $2"
+    echo "  got:  $3"
+  fi
+}
+
+# json file key=value...: append one record; true and false become booleans.
+json() {
+  python3 -I - "$@" <<'PY'
+import json
+import sys
+
+o = {}
+for pair in sys.argv[2:]:
+    k, v = pair.split("=", 1)
+    o[k] = {"true": True, "false": False}.get(v, v)
+with open(sys.argv[1], "a", encoding="utf-8") as f:
+    f.write(json.dumps(o) + "\n")
+PY
+}
+
+# line_of kind id: the draft line of a sentence.
+line_of() {
+  python3 -I - "$D/draft-map.jsonl" "$@" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as f:
+    for line in f:
+        o = json.loads(line)
+        if o["kind"] == sys.argv[2] and o["id"] == sys.argv[3]:
+            print(o["line"])
+PY
+}
+
+row() { printf '%-13s%-6s%-8s%-8s%s\n' "$@"; }
+
+begin() {
+  rm -rf "$D"
+  mkdir "$D"
+  json "$D/chat-candidates.jsonl" id=g1 phrase='parks the ticket' \
+    sentence='The broker parks the ticket until a clerk is free.'
+  json "$D/chat-candidates.jsonl" id=g2 phrase='see W3' \
+    sentence='The quota rule follows the earlier ruling, see W3.'
+  json "$D/chat-candidates.jsonl" id=g3 phrase='ships on Friday' \
+    sentence='The build ships on Friday.'
+  json "$D/chat-verdicts.jsonl" id=g1 catch=true class='figure of speech'
+  json "$D/chat-verdicts.jsonl" id=g2 catch=true class='undefined label'
+  json "$D/chat-verdicts.jsonl" id=g3 catch=false class=''
+  json "$D/table-rows.jsonl" id=r1 kind=change before_sentence=true \
+    before='The daemon should babysit the queue until it drains completely.' \
+    after='The daemon watches the queue until it is empty.'
+  json "$D/table-rows.jsonl" id=r2 kind=change before_sentence=true \
+    before='The probe tastes each endpoint twice before it reports.' \
+    after='The probe requests each endpoint twice before it reports.'
+  json "$D/table-rows.jsonl" id=r3 kind=change before_sentence=false \
+    before='"the knob"' after='"the setting"'
+  json "$D/table-rows.jsonl" id=r4 kind=keep before_sentence=true \
+    before='The composite view lists every open ticket by age.' after='stays'
+  json "$D/table-rows.jsonl" id=r5 kind=change before_sentence=true \
+    before='The loader paints the whole index green at startup.' after='the index is ready'
+}
+
+# draft: the confirmed catches and whole-sentence pairs, one sentence per paragraph
+begin
+out="$(bash "$here/escapes" draft --dir "$D" 2>&1)"
+same d1-rc 0 $?
+same d1-summary "$(printf '%s\n%s' \
+  "escapes: 6 sentences (2 gold, 2 before, 2 after) in $D/draft.md" \
+  "gold: lines 1-3, before and after: lines 5-11")" "$out"
+same d1-gold-first "1 3" "$(echo $(line_of gold g1; line_of gold g2) | tr ' ' '\n' | sort -n | tr '\n' ' ' | sed 's/ $//')"
+same d1-kinds "$(printf 'after r1\nafter r2\nbefore r1\nbefore r2\ngold g1\ngold g2')" \
+  "$(python3 -I -c 'import json,sys
+for l in open(sys.argv[1]):
+    o = json.loads(l); print(o["kind"], o["id"])' "$D/draft-map.jsonl" | sort)"
+same d1-text 'The broker parks the ticket until a clerk is free.' \
+  "$(sed -n "$(line_of gold g1)p" "$D/draft.md")"
+same d1-paragraphs 6 "$(grep -c . "$D/draft.md")"
+same d1-blank-between 5 "$(grep -c '^$' "$D/draft.md")"
+
+# draft: --pairs limits the pairs; 0 leaves only the catches
+begin
+out="$(bash "$here/escapes" draft --dir "$D" --pairs 0 2>&1)"
+same d2-summary "$(printf '%s\n%s' \
+  "escapes: 2 sentences (2 gold, 0 before, 0 after) in $D/draft.md" \
+  "gold: lines 1-3")" "$out"
+
+# draft: the order does not change between runs
+begin
+bash "$here/escapes" draft --dir "$D" >/dev/null 2>&1
+first="$(cat "$D/draft.md")"
+bash "$here/escapes" draft --dir "$D" >/dev/null 2>&1
+same d3-stable "$first" "$(cat "$D/draft.md")"
+
+# draft: without verdicts there is no confirmed catch to draft from
+begin
+rm "$D/chat-verdicts.jsonl"
+out="$(bash "$here/escapes" draft --dir "$D" 2>&1)"
+same d4-rc 2 $?
+same d4-message "escapes: $D/chat-verdicts.jsonl: No such file or directory" "$out"
+
+# score: prose-check and each spoken-check output, counted per kind of sentence
+begin
+bash "$here/escapes" draft --dir "$D" >/dev/null 2>&1
+cat >"$D/run1.md" <<EOF
+FLAGGED
+L$(line_of gold g1) | "The broker parks the ticket until a clerk is free." | The broker holds the ticket until a clerk is free.
+L$(line_of before r1) | "The daemon should babysit the queue until it drains completely." | The daemon watches the queue until it is empty.
+L$(line_of after r2) | "The probe requests each endpoint twice before it reports." | The probe calls each endpoint twice, then reports.
+
+COUNTS
+sentences read: 6, flagged: 3
+EOF
+cat >"$D/run2.md" <<EOF
+## FLAGGED
+
+L$(line_of gold g1) | "The broker parks the ticket until a clerk is free." | The broker parks the ticket until someone is free.
+L$(line_of gold g2) | "The quota rule follows the earlier ruling, see W3." | The quota rule follows the ruling on shared quotas.
+L$(line_of before r1) | "The daemon should babysit the queue until it drains completely." | The daemon watches the queue until it is empty.
+L$(line_of before r2) | "The probe tastes each endpoint twice before it reports." | The probe requests each endpoint twice before it reports.
+
+## COUNTS
+EOF
+out="$(bash "$here/escapes" score --dir "$D" "$D/run1.md" "$D/run2.md" 2>&1)"
+same s1-rc 0 $?
+same s1-summary "$(
+  echo "escapes: 6 sentences (2 gold, 2 before, 2 after), 2 spoken runs"
+  row check gold strict before after
+  row prose-check 0/2 - 1/2 0/2
+  row 'spoken 1' 1/2 1/2 1/2 1/2
+  row 'spoken 2' 2/2 1/2 2/2 0/2
+  row 'spoken any' 2/2 2/2 2/2 1/2
+  row 'spoken all' 1/2 0/2 1/2 0/2
+  echo "same verdict in every spoken run: 3 of 6 sentences"
+  echo "report: $D/report.md"
+)" "$out"
+same s1-report "$(printf '%s\n%s' \
+  '- caught 2/2 | parks the ticket | figure of speech | The broker parks the ticket until a clerk is free.' \
+  '- caught 1/2 | see W3 | undefined label | The quota rule follows the earlier ruling, see W3.')" \
+  "$(grep '^- caught' "$D/report.md" | sort -r)"
+
+# score: a flagged line that is no sentence of the draft is counted apart
+begin
+bash "$here/escapes" draft --dir "$D" --pairs 0 >/dev/null 2>&1
+cat >"$D/run1.md" <<EOF
+FLAGGED
+L$(line_of gold g1) | "The broker parks the ticket until a clerk is free." | The broker holds the ticket.
+L900 | "Nothing here." | Nothing.
+EOF
+out="$(bash "$here/escapes" score --dir "$D" "$D/run1.md" 2>&1)"
+same s2-summary "$(
+  echo "escapes: 2 sentences (2 gold, 0 before, 0 after), 1 spoken runs"
+  row check gold strict before after
+  row prose-check 0/2 - 0/0 0/0
+  row 'spoken 1' 1/2 1/2 0/0 0/0
+  echo "spoken 1: 1 flagged lines match no sentence"
+  echo "report: $D/report.md"
+)" "$out"
+same s2-report '- escape | see W3 | undefined label | The quota rule follows the earlier ruling, see W3.' \
+  "$(grep '^- escape' "$D/report.md")"
+
+# score: without spoken-check outputs only prose-check is counted
+begin
+bash "$here/escapes" draft --dir "$D" >/dev/null 2>&1
+out="$(bash "$here/escapes" score --dir "$D" 2>&1)"
+same s3-summary "$(
+  echo "escapes: 6 sentences (2 gold, 2 before, 2 after), 0 spoken runs"
+  row check gold strict before after
+  row prose-check 0/2 - 1/2 0/2
+  echo "report: $D/report.md"
+)" "$out"
+
+# the data directory may not be inside this repository
+out="$(bash "$here/escapes" draft --dir "$here/data" 2>&1)"
+same g1-rc 2 $?
+same g1-message "escapes: --dir must be outside $(cd "$here/.." && pwd): harvested text is never written inside this repository" "$out"
+
+# input errors exit 2
+begin
+out="$(bash "$here/escapes" score --dir "$D" 2>&1)"
+same e1-rc 2 $?
+same e1-message "escapes: $D/draft-map.jsonl: No such file or directory" "$out"
+out="$(bash "$here/escapes" frobnicate 2>&1 | head -n 1)"
+same e2-message "escapes: unknown command: frobnicate" "$out"
+
+echo "$failed of $total failed"
+[ "$failed" = 0 ]
