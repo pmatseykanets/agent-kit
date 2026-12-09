@@ -32,6 +32,14 @@ codex plugin marketplace add pmatseykanets/agent-kit
 
 Then install `clear-writing` with `/plugins`.
 
+Gemini CLI:
+
+```
+gemini skills install https://github.com/pmatseykanets/agent-kit.git --path plugins/clear-writing/skills/clear-writing
+```
+
+The command copies the skill into `~/.gemini/skills`. To update it, run the same command again.
+
 For other agents that read Agent Skills (https://agentskills.io), copy or symlink `plugins/<plugin>/skills/<skill>` into the agent's skills directory, for example `~/.agents/skills`.
 
 ## clear-writing
