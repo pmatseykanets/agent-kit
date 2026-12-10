@@ -468,7 +468,8 @@ Checks the prose of Markdown or plain-text files for four plain-writing rules:
   sentence over 25 words
   hedging word (should, might)
   data as actor (a field, label, record, entry or claim that marks, names,
-    carries or decides, where a component does the action)
+    carries or decides, where a component does the action; also anything but
+    a person that names something)
   two names for one thing (pairs from a names file)
 Code blocks, inline code, tables, headings and HTML comments are not read.
 Findings are advice: the exit code is 0, or 2 when an input is unusable.
@@ -691,6 +692,41 @@ begin d3
 put d3.md '```' "the field marks it" '```' "" "Run \`entry names the agent\` now."
 expect "$(cnt d3.md 0 0 0 0)"
 check d3 0 d3.md
+
+# a key, message, URL or request is data too
+begin d4
+put d4.md "Its \`default\` key names the server to use." "" \
+  "Each request there names the tenant and the queue." "" \
+  "The message tells the user which file is missing." "" "The URL carries the tenant."
+expect "d4.md:1: data as actor: key names" "d4.md:3: data as actor: request there names" \
+  "d4.md:5: data as actor: message tells" "d4.md:7: data as actor: URL carries" \
+  "$(cnt d4.md 0 0 0 4)"
+check d4 0 d4.md
+
+# spells out and states are verbs of speech too; states is a plural noun before no object word
+begin d5
+put d5.md "The URL spells out the tenant and the queue." "" "The header states the version." "" \
+  "The field states are listed below." "" "The request keys and message names stay."
+expect "d5.md:1: data as actor: URL spells out" "d5.md:3: data as actor: header states" \
+  "$(cnt d5.md 0 0 0 2)"
+check d5 0 d5.md
+
+# anything but a person that names something, whatever the subject
+begin d6
+put d6.md "The preview names the cluster it would delete." "" \
+  "An error that names the file is easier to fix." "" "\`--depot\` names the depot."
+expect "d6.md:1: data as actor: preview names" "d6.md:3: data as actor: that names" \
+  "d6.md:5: data as actor: CODE names" "$(cnt d6.md 0 0 0 3)"
+check d6 0 d6.md
+
+# a person who names something is not data, and names before no object word is a noun
+begin d7
+put d7.md "The user names the cluster when creating it." "" "She names the branch after the issue." "" \
+  "An admin who names a project can rename it." "" "The host names are listed below." "" \
+  "The names the tool prints are sorted." "" "Host names that resolve are kept." "" \
+  "It lists the labels and names the text never explains."
+expect "$(cnt d7.md 0 0 0 0)"
+check d7 0 d7.md
 
 echo "$failed of $total failed"
 [ "$failed" = 0 ]

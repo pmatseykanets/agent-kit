@@ -12,7 +12,7 @@ Sentence rules, a compact list of AI tells and the checks that enforce them. A c
 
 ## Profiles
 
-The calling skill names one. Without a caller, pick the one whose reader matches.
+The calling skill picks one. Without a caller, pick the one whose reader matches.
 
 | Profile | Artifacts | Reader | Question the reader asks |
 |---|---|---|---|
@@ -88,7 +88,7 @@ Condensed from humanizer 3.1.0 (MIT; based on Wikipedia's "Signs of AI writing")
 - Several sentences in a row with the same opening, where merging them reads better. A repeated opening kept on purpose stays.
 - Overused AI words: actually, additionally, align with, bolstered, crucial, deep dive, delve, enduring, enhance, garner, gate (figurative only), highlight (verb), interplay, intricate, key (adjective), landscape (abstract), meticulous, pivotal, quietly, robust (figurative only), showcase, tapestry, testament, underscore (verb), valuable, vibrant.
 - Inflated significance: "marks a pivotal moment", "plays a key role", "the future looks bright".
-- Vague links where the source names the relationship: "associated with", "tied to". Name it; when the source does not say, keep the vague words. A technical "the ServiceAccount associated with the pod" stays.
+- Vague links where the source gives the relationship: "associated with", "tied to". Name it; when the source does not say, keep the vague words. A technical "the ServiceAccount associated with the pod" stays.
 - Shallow -ing riders: ", highlighting...", ", ensuring...". Keep the fact.
 - Sales language: rich (figurative; "rich text" stays), profound, exemplifies, commitment to, nestled, groundbreaking, renowned, diverse array, seamless (figurative), powerful (figurative).
 - Borrowed authority: "experts argue", "observers have cited", a list of outlets, with no source the reader can follow.
@@ -116,7 +116,7 @@ Leave a watched phrase alone inside a quotation, a title, a proper name, or text
 Run them in order on the final draft. Write the draft to a file first (a commit message or a draft shown only in chat goes to a temporary file), and run every command from inside the repo the text is about, so prose-check finds that repo's names file. `<skill dir>` below is the directory that holds this SKILL.md.
 
 1. **Self-check.** Read every sentence aloud as the profile's reader would hear it. Check it against the sentence rules and the tells. Rewrite each sentence you would say differently.
-2. **prose-check.** `bash <skill dir>/scripts/prose-check <file>`. It reports sentences over 25 words, should and might, data as the subject of an action verb ("the field marks it", "the entry names the agent"), and two names for one thing. The name pairs come from the repo's `.agents/prose-names` (see Names file); without one it prints that the name check was skipped. Findings are advice: fix each, or keep it for a reason you can state.
+2. **prose-check.** `bash <skill dir>/scripts/prose-check <file>`. It reports sentences over 25 words, should and might, data as the subject of an action verb ("the field marks it", "the entry names the agent"), anything but a person that names something ("the preview names the cluster"), and two names for one thing. The name pairs come from the repo's `.agents/prose-names` (see Names file); without one it prints that the name check was skipped. Findings are advice: fix each, or keep it for a reason you can state.
 3. **Spoken check**, when the calling skill asks for it (never for commit messages). Launch one fresh subagent on a fast model (Sonnet in Claude Code) with this prompt:
 
    > Read <absolute path of <skill dir>/references/spoken-check-prompt.md> and follow it. PROFILE: <user, engineering or decision>. READER: <the profile's reader>. QUESTION: <the profile's question>. File: <draft path>. Lines: <start>-<end>, only for part of the file. Output: /tmp/spoken-check-<slug>.md.

@@ -18,7 +18,8 @@ Checks the prose of Markdown or plain-text files for four plain-writing rules:
   sentence over 25 words
   hedging word (should, might)
   data as actor (a field, label, record, entry or claim that marks, names,
-    carries or decides, where a component does the action)
+    carries or decides, where a component does the action; also anything but
+    a person that names something)
   two names for one thing (pairs from a names file)
 Code blocks, inline code, tables, headings and HTML comments are not read.
 Findings are advice: the exit code is 0, or 2 when an input is unusable.
@@ -70,15 +71,26 @@ HEDGE = re.compile(r"(?<!\w)(?a:(?i:should|might))(?!\w)")
 DATA_ACTOR = re.compile(
     r"(?<!\w)(?a:(?i:(field|fields|label|labels|flag|flags|annotation|annotations|record|records"
     r"|entry|entries|log|logs|claim|claims|header|headers|setting|settings|value|values"
-    r"|condition|conditions)(?:[ \t]+(\w+))?[ \t]+(marks|names|flags|signals|carries|tells"
-    r"|denotes|identifies|decides|governs|owns)))(?!\w)")
+    r"|condition|conditions|key|keys|message|messages|url|urls|request|requests)"
+    r"(?:[ \t]+(\w+))?[ \t]+(marks|names|flags|signals|carries|tells"
+    r"|denotes|identifies|decides|governs|owns|states|spells[ \t]+out)))(?!\w)")
 # Verbs that are also plural nouns ("field names are"): a verb only before an object word.
-NOUN_VERBS = {"marks", "names", "flags", "signals"}
+NOUN_VERBS = {"marks", "names", "flags", "signals", "states"}
 OBJECT_WORD = re.compile(
     r"[ \t]+(?a:(?i:the|a|an|its|their|each|every|which|who|what|it|them|this|that|these"
     r"|those|both|one|no|any|all|CODE))(?!\w)")
+# "names" before an object word is reported for any subject but a person: "the preview names the cluster".
+THING_NAMES = re.compile(r"(?<!\w)(?a:(\w+)[ \t]+(?i:names))(?!\w)")
+PERSON_WORDS = {"he", "she", "who", "one", "user", "admin", "administrator", "operator", "author",
+                "owner", "developer", "maintainer", "reviewer", "person", "someone", "anyone",
+                "everyone", "nobody"}
+# After one of these, "names" is a noun: "the names the tool prints".
+BEFORE_NOUN = {"the", "a", "an", "and", "or", "of", "its", "their", "these", "those", "both", "all",
+               "no", "any", "some", "other", "such", "same"}
+NAMED_THING = re.compile(
+    r"[ \t]+(?a:(?i:the|a|an|its|their|each|every|this|these|those|both|one|no|any|all|CODE))(?!\w)")
 # A pronoun between the noun and the verb is the verb's subject: "the headers it names".
-SUBJECT_WORDS = {"it", "they", "we", "you", "he", "she", "this", "whose", "the"}
+SUBJECT_WORDS = {"it", "they", "we", "you", "he", "she", "this", "whose", "the", "and", "or"}
 
 
 def strip_quotes(line):
@@ -311,12 +323,21 @@ def check_file(text, notes, patterns):
             for m in HEDGE.finditer(segment):
                 findings.append((line, 1, index, a + m.start(),
                                  f"hedging word: {m.group()}"))
+            reported = set()
             for m in DATA_ACTOR.finditer(segment):
                 middle = m.group(2)
                 if middle and middle.lower() in SUBJECT_WORDS:
                     continue
                 if (m.group(3).lower() in NOUN_VERBS
                         and not OBJECT_WORD.match(segment, m.end())):
+                    continue
+                reported.add(m.end())
+                findings.append((owner[a + m.start()], 2, index, a + m.start(),
+                                 f"data as actor: {m.group(0)}"))
+            for m in THING_NAMES.finditer(segment):
+                before = m.group(1).lower()
+                if (m.end() in reported or before in PERSON_WORDS or before in BEFORE_NOUN
+                        or not NAMED_THING.match(segment, m.end())):
                     continue
                 findings.append((owner[a + m.start()], 2, index, a + m.start(),
                                  f"data as actor: {m.group(0)}"))
