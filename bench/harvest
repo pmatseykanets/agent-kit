@@ -25,7 +25,8 @@ user's message and two hints (asks_meaning, wording_word).
 A directory stands for the .jsonl files directly inside it.
 
 tables reads Markdown review tables that have a column for the text before
-(today, original, before, current) and after (proposed, final, after). It
+(today, original, before, current) and after (proposed, final, after); a
+header may add words after the name, as in "final text". It
 writes one record per row to table-rows.jsonl, with the row's where and why
 cells, a user mark such as (your choice) when the row has one, and kind keep
 for a row whose text stays.
@@ -61,6 +62,7 @@ AFTER = {"proposed", "final", "after"}
 WHY = {"why", "follows", "reason"}
 UNITS = {"unit", "units"}
 KEEP = {"stays", "stay", "keep", "keeps", "unchanged"}
+FIRST_WORD = re.compile(r"[a-z]*")
 SEPARATOR = re.compile(r":?-+:?")
 USER_MARK = re.compile(
     r"\((your choice|user edit|user)\)", re.IGNORECASE)
@@ -170,8 +172,9 @@ def read_chat(paths):
                     phrase = " ".join(quote.group(1).split())
                     if not phrase or (phrase.lower(), message) in seen:
                         continue
-                    pattern = re.compile(r"\s+".join(re.escape(w) for w in phrase.split()),
-                                         re.IGNORECASE)
+                    pattern = re.compile(
+                        r"(?<!\w)" + r"\s+".join(re.escape(w) for w in phrase.split()) + r"(?!\w)",
+                        re.IGNORECASE)
                     for origin, text in reversed(written[-LOOKBACK:]):
                         m = pattern.search(text)
                         if not m:
@@ -237,15 +240,16 @@ def column_roles(header):
     roles = {}
     for index, name in enumerate(header):
         name = name.lower()
+        first = FIRST_WORD.match(name).group()
         if name == "#":
             role = "row"
-        elif name in BEFORE:
+        elif first in BEFORE:
             role = "before"
-        elif name in AFTER:
+        elif first in AFTER:
             role = "after"
-        elif name in WHY:
+        elif first in WHY:
             role = "why"
-        elif name.startswith("where") or name in UNITS:
+        elif first in ("where", "file") or name in UNITS:
             role = "where"
         else:
             continue

@@ -196,6 +196,23 @@ same t2-rows "$(printf '%s\t%s\t%s\t%s\t%s\n%s\t%s\t%s\t%s\t%s' \
   8 'help text' 'the knob' 'the setting' '')" \
   "$(fields "$T" row where before after why)"
 
+# a header may add words after the name of a column
+begin
+cat >t.md <<'EOF'
+| # | file:line | original | final text | why (one short sentence) |
+|---|---|---|---|---|
+| 3 | a.go:12 | The probe tastes each endpoint twice. | The probe requests each endpoint twice. | figure of speech |
+
+| Server answer | Today | Proposed (option 2) |
+|---|---|---|
+| 404 | the knob is gone | the setting was not found |
+EOF
+tables t.md >/dev/null 2>&1
+same t6-rows "$(printf '%s\t%s\t%s\t%s\t%s\n%s\t%s\t%s\t%s\t%s' \
+  3 a.go:12 'The probe tastes each endpoint twice.' 'The probe requests each endpoint twice.' 'figure of speech' \
+  1 '' 'the knob is gone' 'the setting was not found' '')" \
+  "$(fields "$T" row where before after why)"
+
 # a pipe inside a code span or after a backslash stays in its cell
 begin
 cat >t.md <<'EOF'
@@ -249,6 +266,13 @@ rec s.jsonl assistant 'The reconciler shepherds each idle lease back. Then it sl
 rec s.jsonl user 'what does "shepherds each idle lease" mean'
 chat s.jsonl >/dev/null 2>&1
 same c11-context '' "$(fields "$C" context)"
+
+# a quoted word matches whole words only, not a part of a longer word
+begin
+rec s.jsonl assistant 'Each namespace holds one queue. The broker names the queue after its owner.'
+rec s.jsonl user '"names" reads odd here'
+chat s.jsonl >/dev/null 2>&1
+same c12-whole-word 'The broker names the queue after its owner.' "$(fields "$C" sentence)"
 
 # a request to explain, elaborate on or define a quote is a question about its meaning
 begin

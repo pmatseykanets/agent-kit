@@ -4,7 +4,7 @@ Your prompt names a directory. Read `chat-candidates.jsonl` in it. Open nothing 
 
 Each line of the input is one candidate: a `phrase` a person quoted back to a coding agent, the `sentence` the agent wrote it in, the text of the same reply before that sentence in `context`, and the person's whole message in `remark`. The fields `asks_meaning` and `wording_word` are hints from a word search; they are often wrong.
 
-Decide for each candidate whether it is a catch. A catch is a quote the person could not follow as written, or whose wording the person objects to. The remark asks what the quote means, asks the agent to explain, elaborate on or define it, calls it unclear or odd, or offers other words for it.
+Decide for each candidate whether it is a catch. A catch is a quote the person could not follow as written, or whose wording the person objects to. The remark asks what the quote means, asks the agent to explain, elaborate on or define it, calls it unclear or odd, says a person would not put it that way, or offers other words for it.
 
 It is not a catch when the person understood the quote and replies to what it says. The remark answers a question the agent asked, agrees or disagrees with the claim, makes a decision, adds a fact, or asks about the subject and not about the words.
 
