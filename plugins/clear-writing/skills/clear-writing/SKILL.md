@@ -45,13 +45,14 @@ Rules 1, 2, 4 and 5 apply to sentences. Bullet fragments and table cells that a 
    - No: "Cache invalidation on credential rotation is now performed." Yes: "Rotating a credential now clears the cache."
 2. **Concrete subject, everyday verb.** The subject is a command, a file, a resource, a user, "you". The verb is one people use: shows, lists, refuses, fails, creates, deletes, keeps, waits.
    - No: "The login treats the variable as a wish." Yes: "Login ignores the variable when the flag is set."
-   - **The component that acts is the subject.** When a component sets, reads or checks data, the component is the subject and the data is the object. A field, label, flag, record, log entry or claim does not mark, name, carry, tell or decide anything.
+   - **The component that acts is the subject.** When a component sets, reads or checks data, the component is the subject and the data is the object. Data does not mark, name, carry, tell or decide anything, whether it is a field, key, label, flag, record, log entry, claim, message, URL or request. Say what it holds or shows, or what the component does with it.
    - No: "A new `managed` field marks it, and only the controller sets that field." Yes: "The controller creates it with `managed` set to true. Only the controller can set `managed`."
-   - No: "Each audit entry names the agent." Yes: "Each audit entry records the agent."
+   - No: "Each audit entry names the agent." Yes: "Each audit entry includes the agent."
+   - No: "Each request names the tenant and the queue." Yes: "Each request has the tenant and the queue in its URL."
 3. **Name a state with its real name**: the word the system prints, or its API or field name. Never a figure of speech.
    - No: "the webhook waves the request through." Yes: "the webhook allows the request."
 4. **One idea per sentence**, about 25 words. A sentence a few words over that still sounds like speech stays; prose-check reports it and you decide. Say what happens, then when.
-   - No: "Failure on missing CA with hostname mismatch produces an error." Yes: "The command fails when the server's certificate names a different host."
+   - No: "Failure on missing CA with hostname mismatch produces an error." Yes: "The command fails when the server's certificate is for a different host."
    - Split by regrouping the facts, not by repeating one opening ("This applied to X. It also applied to Y. It also applied to Z."). Four or more parallel items go in a bullet list where the caller allows one, or in one sentence after a colon.
 5. **No implied verb, no shared verb.** Each clause has its own verb; one verb never serves two clauses with different subjects.
    - No: "It revokes the tokens the command could not." Yes: "It retries the revoke for the tokens the command could not revoke."
@@ -74,7 +75,7 @@ Condensed from humanizer 3.1.0 (MIT; based on Wikipedia's "Signs of AI writing")
 
 **Act on one sighting:**
 
-- Data as actor: a field, label, record, entry or claim that marks, names, carries or decides, where a component does the action ("the label marks the node", "each entry names the agent"). Make the component the subject (rule 2).
+- Data as actor: a field, key, label, record, entry, message, URL, request or claim that marks, names, carries or decides, where a component does the action ("the label marks the node", "each entry names the agent", "each request names the queue"). Make the component the subject, or say what the data holds or shows (rule 2). Another verb of speech in its place ("spells out", "states", "identifies") is the same tell.
 - Not X but Y: a contrast whose negative half nobody claimed ("not just a fix, it's a guarantee"), also split across sentences ("This does not mean X. It means Y.") or clipped ("..., no guessing"). State the point. Keep a contrast that corrects a belief the reader holds.
 - One-line closers and dramatic fragments: "That is the real win.", "Read that again.", "Let that sink in.", "No guessing. No drift.", one word in ALL CAPS. Cut, or merge into a sentence with a fact.
 - Sayings that sound deep: "at its core", "the real question is", "X is the language of Y". Write the specific claim.

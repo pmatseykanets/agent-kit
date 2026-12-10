@@ -1,6 +1,6 @@
 {
   "name": "clear-writing",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Sentence rules, AI tells and prose checks for text another person reads: commits, issues, PRs, advisories, docs, designs.",
   "author": {
     "name": "Peter Matseykanets",
