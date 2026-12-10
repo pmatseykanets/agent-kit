@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Usage: bash reply-rules < <SessionStart hook input>
+# SessionStart hook of the clear-writing plugin. Prints reply-rules.md, which
+# Claude Code adds to the context of the session. Prints nothing inside a
+# subagent (the input has an agent_id) or when CLEAR_WRITING_REPLY_RULES is 0.
+# Only shell builtins are used: a hook can start before PATH is set up.
+case "$0" in
+  */*) dir="${0%/*}" ;;
+  *) dir="." ;;
+esac
+if [ "${CLEAR_WRITING_REPLY_RULES:-1}" = 0 ]; then
+  exit 0
+fi
+input=""
+IFS= read -r -d '' -t 5 input || true
+subagent='"agent_id"[[:space:]]*:[[:space:]]*"[^"]'
+if [[ $input =~ $subagent ]]; then
+  exit 0
+fi
+rules=""
+IFS= read -r -d '' rules < "$dir/reply-rules.md" || true
+printf '%s' "$rules"

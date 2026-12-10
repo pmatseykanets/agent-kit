@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# Usage: bash reply-rules-test
+# Self-test for the reply-rules hook. Each case runs the hook with the JSON a
+# session would send on stdin and compares what it prints and its exit code
+# with text written here.
+set -u
+here="$(cd "$(dirname "$0")" && pwd)"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+total=0
+failed=0
+unset CLEAR_WRITING_REPLY_RULES
+rules="$(cat "$here/reply-rules.md" 2>/dev/null)"
+
+same() {
+  total=$((total + 1))
+  if [ "$2" != "$3" ]; then
+    failed=$((failed + 1))
+    echo "FAIL $1"
+    echo "  want: $2"
+    echo "  got:  $3"
+  fi
+}
+
+# hook stdin: what the hook prints, then "rc=<exit code>" on a last line.
+hook() {
+  printf '%s' "$1" | bash "$here/reply-rules" 2>&1
+  echo "rc=$?"
+}
+
+printed="$rules
+rc=0"
+silent="rc=0"
+
+# the rules file has text
+total=$((total + 1))
+if [ -z "$rules" ]; then
+  failed=$((failed + 1))
+  echo "FAIL h0-rules-file: reply-rules.md is missing or empty"
+fi
+
+# a main session gets the rules
+same h1-startup "$printed" \
+  "$(hook '{"session_id":"s1","hook_event_name":"SessionStart","source":"startup"}')"
+same h1-compact "$printed" \
+  "$(hook '{"session_id":"s1","hook_event_name":"SessionStart","source":"compact","model":"m"}')"
+
+# a subagent gets nothing
+same h2-subagent "$silent" \
+  "$(hook '{"session_id":"s1","agent_id":"a1","agent_type":"Explore","source":"startup"}')"
+same h2-subagent-spaced "$silent" \
+  "$(hook '{"session_id": "s1", "agent_id" : "a1", "source": "startup"}')"
+
+# a session started with --agent is still a main session
+same h3-agent-type-only "$printed" \
+  "$(hook '{"session_id":"s1","agent_type":"reviewer","source":"startup"}')"
+
+# an empty or null agent_id is not a subagent
+same h3-agent-id-null "$printed" "$(hook '{"session_id":"s1","agent_id":null,"source":"startup"}')"
+same h3-agent-id-empty "$printed" "$(hook '{"session_id":"s1","agent_id":"","source":"startup"}')"
+
+# no input at all still prints the rules
+same h4-no-stdin "$printed" "$(hook '')"
+
+# CLEAR_WRITING_REPLY_RULES=0 turns the hook off; any other value leaves it on
+same h5-off "$silent" \
+  "$(printf '%s' '{"source":"startup"}' | CLEAR_WRITING_REPLY_RULES=0 bash "$here/reply-rules" 2>&1; echo "rc=$?")"
+same h5-on "$printed" \
+  "$(printf '%s' '{"source":"startup"}' | CLEAR_WRITING_REPLY_RULES=1 bash "$here/reply-rules" 2>&1; echo "rc=$?")"
+
+# the hook finds its rules from another directory and from a path with a space
+mkdir "$tmp/a plugin" && cp -R "$here" "$tmp/a plugin/hooks"
+same h6-other-dir "$printed" \
+  "$(cd "$tmp" && printf '%s' '{"source":"startup"}' | bash "$tmp/a plugin/hooks/reply-rules" 2>&1; echo "rc=$?")"
+
+# the rules stay short: every main session pays for them
+total=$((total + 1))
+size="$(printf '%s' "$rules" | wc -c | tr -d ' ')"
+if [ "$size" -gt 1200 ]; then
+  failed=$((failed + 1))
+  echo "FAIL h7-size: reply-rules.md has $size characters, over 1200"
+fi
+
+# hooks.json runs the hook on startup, clear and compact
+same h8-hooks-json 'startup|clear|compact	bash "${CLAUDE_PLUGIN_ROOT}/hooks/reply-rules"' "$(python3 -I - "$here/hooks.json" <<'PY' 2>&1
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as f:
+    entries = json.load(f)["hooks"]["SessionStart"]
+for e in entries:
+    for h in e["hooks"]:
+        print(e["matcher"] + "\t" + h["command"])
+PY
+)"
+
+echo "$failed of $total failed"
+[ "$failed" = 0 ]

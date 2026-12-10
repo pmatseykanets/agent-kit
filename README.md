@@ -56,6 +56,12 @@ Ask the agent to follow clear-writing, or add "follow clear-writing" to your own
 
 Put one pair on each line: the names to use, then a tab, then the names to avoid. Separate several names on one side with `|`. Lines starting with `#` are comments. See [`examples/prose-names`](examples/prose-names).
 
+### Reply rules
+
+In Claude Code the plugin also adds four short rules to each session. They are for the replies the agent writes to you in chat: say what a label stands for, use no made-up names, say which file or check is meant, and do not write that data "names" something. The text is in [`plugins/clear-writing/hooks/reply-rules.md`](plugins/clear-writing/hooks/reply-rules.md).
+
+A hook prints the rules when a session starts, after `/clear`, and after the context is compacted. Subagents do not get them. Set `CLEAR_WRITING_REPLY_RULES=0` in the environment to turn the rules off. The hook is tested in Claude Code only.
+
 ## Layout
 
 ```
@@ -65,6 +71,7 @@ plugins/<plugin>/
   .claude-plugin/plugin.json        Claude Code and Copilot CLI manifest
   .codex-plugin/plugin.json         Codex manifest
   skills/<skill>/SKILL.md           Agent Skills format, shared by all three
+  hooks/hooks.json                  Claude Code hooks, where a plugin has them
 ```
 
 ## Releasing a plugin
