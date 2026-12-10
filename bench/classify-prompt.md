@@ -1,6 +1,6 @@
 # Classify prompt
 
-Your prompt names a directory. Read `chat-candidates.jsonl` in it. Open nothing else. Write only `chat-verdicts.jsonl` in the same directory.
+Your prompt gives a directory. Read `chat-candidates.jsonl` in it. Open nothing else. Write only `chat-verdicts.jsonl` in the same directory.
 
 Each line of the input is one candidate: a `phrase` a person quoted back to a coding agent, the `sentence` the agent wrote it in, the text of the same reply before that sentence in `context`, and the person's whole message in `remark`. The fields `asks_meaning` and `wording_word` are hints from a word search; they are often wrong.
 
