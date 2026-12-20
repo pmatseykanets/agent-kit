@@ -13,6 +13,12 @@
       "source": "./plugins/clear-writing",
       "description": "Sentence rules, AI tells and prose checks for text another person reads: commits, issues, PRs, advisories, docs, designs.",
       "category": "productivity"
+    },
+    {
+      "name": "draft",
+      "source": "./plugins/draft",
+      "description": "Skills that draft the texts of everyday engineering work, starting with commit messages.",
+      "category": "productivity"
     }
   ]
 }

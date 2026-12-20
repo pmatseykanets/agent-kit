@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+# Usage: bash commit-style
+# Prints the format of commit subjects for the current repository and where
+# it was found, as "<format><tab><source>". Exit 2 for an unusable input.
+set -euo pipefail
+python3 -I - "$0" "$@" <<'PY'
+import json
+import os
+import re
+import subprocess
+import sys
+
+script = sys.argv[1]
+args = sys.argv[2:]
+
+USAGE = f"""usage: bash {script}
+
+Prints the format of commit subjects for the repository of the current
+directory, a tab, and where the format was found. The format is prose or
+conventional (Conventional Commits). The first of these decides:
+
+  1. .agents/commit-style at the top of the repository, then in its main
+     worktree. It holds one word, prose or conventional. Blank lines and
+     lines that start with # are skipped.
+  2. A config file at the top of the repository for a tool that parses
+     commit subjects: commitlint, commitizen, semantic-release or
+     release-please. The format is then conventional.
+  3. Otherwise prose, with the source "default".
+
+Outside a git repository the current directory is the top. The exit code is
+0, or 2 when .agents/commit-style has no known format.
+"""
+
+STYLE_FILE = os.path.join(".agents", "commit-style")
+FORMATS = ("prose", "conventional")
+
+JS = ("js", "cjs", "mjs", "ts", "cts", "mts")
+DATA = ("json", "yaml", "yml")
+TOOL_FILES = (
+    [f"commitlint.config.{e}" for e in JS]
+    + [".commitlintrc"] + [f".commitlintrc.{e}" for e in DATA + JS]
+    + [".czrc"] + [f"{p}cz.{e}" for p in (".", "") for e in ("json", "toml", "yaml")]
+    + [".releaserc"] + [f".releaserc.{e}" for e in DATA + JS]
+    + [f"release.config.{e}" for e in JS]
+    + ["release-please-config.json", ".release-please-manifest.json"]
+)
+COMMITIZEN_TABLE = re.compile(r"^[ \t]*\[tool\.commitizen\]", re.MULTILINE)
+
+
+def git_path(flag):
+    try:
+        out = subprocess.run(["git", "rev-parse", flag], capture_output=True,
+                             text=True, check=True).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return os.path.abspath(out) if out else None
+
+
+def read_style(path):
+    with open(path, encoding="utf-8-sig", errors="replace") as fh:
+        words = [line.strip().lower() for line in fh]
+    words = [w for w in words if w and not w.startswith("#")]
+    if len(words) != 1 or words[0] not in FORMATS:
+        found = ", ".join(repr(w) for w in words) or "nothing"
+        raise ValueError(f"{STYLE_FILE}: found {found}; it holds one word, prose or conventional")
+    return words[0]
+
+
+def package_json(path):
+    try:
+        with open(path, encoding="utf-8-sig") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return False
+    if not isinstance(data, dict):
+        return False
+    config = data.get("config")
+    return ("commitlint" in data or "release" in data
+            or (isinstance(config, dict) and "commitizen" in config))
+
+
+def pyproject(path):
+    try:
+        with open(path, encoding="utf-8-sig", errors="replace") as fh:
+            return bool(COMMITIZEN_TABLE.search(fh.read()))
+    except OSError:
+        return False
+
+
+def main():
+    if "--help" in args:
+        sys.stdout.write(USAGE)
+        return 0
+    if args:
+        sys.stderr.write(f"commit-style: unknown argument: {args[0]}\n{USAGE}")
+        return 2
+    top = git_path("--show-toplevel") or os.getcwd()
+    places = [(top, STYLE_FILE)]
+    common = git_path("--git-common-dir")
+    if common and os.path.basename(common) == ".git" and os.path.dirname(common) != top:
+        places.append((os.path.dirname(common), f"{STYLE_FILE} (main worktree)"))
+    for where, source in places:
+        path = os.path.join(where, STYLE_FILE)
+        if os.path.isfile(path):
+            try:
+                sys.stdout.write(f"{read_style(path)}\t{source}\n")
+            except (OSError, ValueError) as err:
+                sys.stderr.write(f"commit-style: {err}\n")
+                return 2
+            return 0
+    for name in TOOL_FILES:
+        if os.path.isfile(os.path.join(top, name)):
+            sys.stdout.write(f"conventional\t{name}\n")
+            return 0
+    if package_json(os.path.join(top, "package.json")):
+        sys.stdout.write("conventional\tpackage.json\n")
+        return 0
+    if pyproject(os.path.join(top, "pyproject.toml")):
+        sys.stdout.write("conventional\tpyproject.toml\n")
+        return 0
+    sys.stdout.write("prose\tdefault\n")
+    return 0
+
+
+sys.exit(main())
+PY

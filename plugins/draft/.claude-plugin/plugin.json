@@ -1,0 +1,20 @@
+{
+  "name": "draft",
+  "version": "0.1.0",
+  "description": "Skills that draft the texts of everyday engineering work, starting with commit messages.",
+  "author": {
+    "name": "Peter Matseykanets",
+    "url": "https://github.com/pmatseykanets"
+  },
+  "homepage": "https://github.com/pmatseykanets/agent-kit",
+  "repository": "https://github.com/pmatseykanets/agent-kit",
+  "license": "MIT",
+  "keywords": [
+    "writing",
+    "commits",
+    "git"
+  ],
+  "dependencies": [
+    "clear-writing"
+  ]
+}

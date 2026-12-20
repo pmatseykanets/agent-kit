@@ -1,0 +1,191 @@
+#!/usr/bin/env bash
+# Usage: bash commit-style-test
+# Self-test for commit-style. Each case builds a directory, runs commit-style
+# in it and compares what it prints and its exit code with text written here.
+set -u
+here="$(cd "$(dirname "$0")" && pwd)"
+tmp="$(cd "$(mktemp -d)" && pwd -P)"
+trap 'rm -rf "$tmp"' EXIT
+total=0
+failed=0
+tab="$(printf '\t')"
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
+
+# begin name: a fresh empty directory, and go into it.
+begin() {
+  name=$1
+  rm -rf "$tmp/case"
+  mkdir "$tmp/case"
+  cd "$tmp/case" || exit 1
+}
+
+# repo: make the case directory a git repository with one commit.
+repo() {
+  git init -q -b main .
+  git -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m first
+}
+
+# style text: write .agents/commit-style with the lines given.
+style() {
+  mkdir -p .agents
+  printf '%s\n' "$@" >.agents/commit-style
+}
+
+# same want-stdout want-rc [args...]: run commit-style here and compare.
+same() {
+  local want=$1 want_rc=$2 got got_rc
+  shift 2
+  total=$((total + 1))
+  got="$(bash "$here/commit-style" "$@" 2>"$tmp/err")"
+  got_rc=$?
+  local bad=0
+  [ "$got" = "$want" ] || bad=1
+  [ "$got_rc" = "$want_rc" ] || bad=1
+  if [ "$want_rc" = 0 ]; then
+    [ ! -s "$tmp/err" ] || bad=1
+  else
+    [ "$(head -n 1 "$tmp/err" | cut -d' ' -f1)" = "commit-style:" ] || bad=1
+  fi
+  if [ "$bad" = 1 ]; then
+    failed=$((failed + 1))
+    echo "FAIL $name"
+    echo "  want: $want (rc $want_rc)"
+    echo "  got:  $got (rc $got_rc) $(head -n 1 "$tmp/err")"
+  fi
+}
+
+# with nothing to go by, the format is prose
+begin s1-empty-directory
+same "prose${tab}default" 0
+begin s1-empty-repo
+repo
+same "prose${tab}default" 0
+
+# .agents/commit-style holds the format
+begin s2-file-conventional
+repo
+style conventional
+same "conventional${tab}.agents/commit-style" 0
+begin s2-file-prose
+repo
+style prose
+same "prose${tab}.agents/commit-style" 0
+begin s2-file-comments-and-case
+repo
+style "# the release tool reads the subjects" "" "  Conventional  "
+same "conventional${tab}.agents/commit-style" 0
+begin s2-file-crlf
+repo
+mkdir .agents && printf 'conventional\r\n' >.agents/commit-style
+same "conventional${tab}.agents/commit-style" 0
+begin s2-file-outside-a-repo
+style conventional
+same "conventional${tab}.agents/commit-style" 0
+
+# the file wins over tooling
+begin s3-file-over-tooling
+repo
+style prose
+: >commitlint.config.js
+same "prose${tab}.agents/commit-style" 0
+
+# a file with no format, or one that is not known, is an error
+begin s4-file-unknown
+repo
+style gitmoji
+same "" 2
+begin s4-file-empty
+repo
+style "# nothing yet"
+same "" 2
+begin s4-file-two-formats
+repo
+style prose conventional
+same "" 2
+
+# a config file of a tool that parses subjects means conventional
+for f in commitlint.config.js commitlint.config.ts .commitlintrc .commitlintrc.json \
+  .commitlintrc.yaml .commitlintrc.yml .commitlintrc.cjs .czrc .cz.json .cz.toml .cz.yaml cz.json \
+  cz.toml .releaserc .releaserc.json .releaserc.yml release.config.js release.config.mjs \
+  release-please-config.json .release-please-manifest.json; do
+  begin "s5-tool-$f"
+  repo
+  : >"$f"
+  same "conventional${tab}$f" 0
+done
+
+# package.json counts only with a key of one of those tools
+begin s6-package-commitlint
+repo
+printf '%s\n' '{"name": "x", "commitlint": {"extends": ["@commitlint/config-conventional"]}}' >package.json
+same "conventional${tab}package.json" 0
+begin s6-package-commitizen
+repo
+printf '%s\n' '{"config": {"commitizen": {"path": "cz-conventional-changelog"}}}' >package.json
+same "conventional${tab}package.json" 0
+begin s6-package-release
+repo
+printf '%s\n' '{"release": {"branches": ["main"]}}' >package.json
+same "conventional${tab}package.json" 0
+begin s6-package-plain
+repo
+printf '%s\n' '{"name": "x", "config": {"port": 1}, "scripts": {"release": "x"}}' >package.json
+same "prose${tab}default" 0
+begin s6-package-not-json
+repo
+printf '%s\n' '{"commitlint": ' >package.json
+same "prose${tab}default" 0
+begin s6-package-not-an-object
+repo
+printf '%s\n' '["commitlint"]' >package.json
+same "prose${tab}default" 0
+
+# pyproject.toml counts only with a commitizen table
+begin s7-pyproject-commitizen
+repo
+printf '%s\n' '[project]' 'name = "x"' '' '[tool.commitizen]' 'name = "cz_conventional_commits"' >pyproject.toml
+same "conventional${tab}pyproject.toml" 0
+begin s7-pyproject-plain
+repo
+printf '%s\n' '[project]' 'name = "x"' '# [tool.commitizen]' >pyproject.toml
+same "prose${tab}default" 0
+
+# the files are looked for at the top of the repository, from any directory in it
+begin s8-subdirectory
+repo
+style conventional
+mkdir -p a/b
+cd a/b || exit 1
+same "conventional${tab}.agents/commit-style" 0
+begin s8-subdirectory-tooling
+repo
+: >.releaserc
+mkdir -p a/b
+: >a/b/.czrc
+cd a/b || exit 1
+same "conventional${tab}.releaserc" 0
+
+# a linked worktree without the file takes the one of the main worktree
+begin s9-linked-worktree
+repo
+style conventional
+git worktree add -q "$tmp/case-linked" -b other
+cd "$tmp/case-linked" || exit 1
+same "conventional${tab}.agents/commit-style (main worktree)" 0
+style prose
+same "prose${tab}.agents/commit-style" 0
+cd "$tmp/case" || exit 1
+git worktree remove --force "$tmp/case-linked"
+
+# usage and errors
+begin s10-usage
+total=$((total + 1))
+if [ "$(bash "$here/commit-style" --help | head -n 1)" != "usage: bash $here/commit-style" ]; then
+  failed=$((failed + 1))
+  echo "FAIL s10-help"
+fi
+same "" 2 --bogus
+same "" 2 somedir
+
+echo "$failed of $total failed"
+[ "$failed" = 0 ]

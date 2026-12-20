@@ -7,6 +7,7 @@ Skills and plugins for coding agents. Every plugin here has manifests for Claude
 | Plugin | Purpose |
 |---|---|
 | `clear-writing` | Sentence rules, AI tells and prose checks for text another person reads |
+| `draft` | Skills that draft the texts of everyday engineering work, starting with commit messages |
 
 ## Install
 
@@ -15,7 +16,10 @@ Claude Code:
 ```
 /plugin marketplace add pmatseykanets/agent-kit
 /plugin install clear-writing@agent-kit
+/plugin install draft@agent-kit
 ```
+
+`draft` needs `clear-writing`, and Claude Code installs it with `draft` when it is missing.
 
 GitHub Copilot CLI:
 
@@ -62,6 +66,23 @@ In Claude Code the plugin also adds four short rules to each session. They are f
 
 A hook prints the rules when a session starts, after `/clear`, and after the context is compacted. Subagents do not get them. Set `CLEAR_WRITING_REPLY_RULES=0` in the environment to turn the rules off. The hook is tested in Claude Code only.
 
+## draft
+
+`/draft:commit` writes a commit message for the staged change and prints it. It does not commit unless you ask. The body says what the code did before, what it does now and, when it applies, how the change was checked. It leaves out lists of files and names that only the code has. The skill then runs `prose-check --commit` on the message.
+
+The skill is tested in Claude Code only.
+
+### Subject format
+
+The subject is a plain sentence by default: `Retry a failed upload three times`. A repository that needs Conventional Commits gets them (`fix(upload): retry a failed upload three times`). The first of these decides:
+
+1. `.agents/commit-style` at the top of the repository. It holds one word, `prose` or `conventional`. A linked worktree uses the file in its main checkout when it has none of its own.
+2. A config file of a tool that parses commit subjects: commitlint, commitizen, semantic-release or release-please. The format is then Conventional Commits.
+3. An instruction for the project that states a format, for example in `CLAUDE.md` or `AGENTS.md`.
+4. Otherwise a plain sentence.
+
+Earlier commits do not decide. `bash plugins/draft/skills/commit/scripts/commit-style` prints the result of steps 1 and 2 with its source.
+
 ## Layout
 
 ```
@@ -72,6 +93,7 @@ plugins/<plugin>/
   .codex-plugin/plugin.json         Codex manifest
   skills/<skill>/SKILL.md           Agent Skills format, shared by all three
   hooks/hooks.json                  Claude Code hooks, where a plugin has them
+  bin/                              Commands for the Bash tool of Claude Code, where a plugin has them
 ```
 
 ## Releasing a plugin
