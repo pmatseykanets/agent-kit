@@ -462,7 +462,7 @@ begin f12
 put good.md "$(S 26)"
 usage="$(
   cat <<EOF
-usage: bash $here/prose-check [--notes] [--names <file>] <file>...
+usage: bash $here/prose-check [--notes] [--commit] [--names <file>] <file>...
 
 Checks the prose of Markdown or plain-text files for four plain-writing rules:
   sentence over 25 words
@@ -485,6 +485,12 @@ name check is skipped and a line says so.
 
 --notes is for release notes: the bold lead of a list item is not measured
 for length.
+
+--commit is for a commit message: lines that start with # and the trailers at
+the end are not read, and a sentence that lists items after a colon may have
+40 words.
+
+A file named - is read from standard input and reported as stdin.
 
 Known limits: Setext headings are not recognized, and a 4-space nested list
 item after a blank line reads as code. A line that starts with three or more
@@ -727,6 +733,68 @@ put d7.md "The user names the cluster when creating it." "" "She names the branc
   "It lists the labels and names the text never explains."
 expect "$(cnt d7.md 0 0 0 0)"
 check d7 0 d7.md
+
+# a file named - is read from standard input
+begin m1
+put m1.txt "$(S 25)" "" "$(S 26)"
+crlf=0
+expect "stdin:3: sentence over 25 words: 26 words" "$(cnt stdin 1 0 0)"
+compare m1-stdin 0 bash -c "bash '$here/prose-check' --names '$tmp/names.tsv' - <m1.txt"
+
+# trailers at the end of a commit message are not read with --commit
+begin m2
+put m2.txt "Retry a failed upload three times" "" "$(S 10)" "" \
+  "Reviewed-by: $(W 14)" "Tested-by: $(W 14)"
+expect "m2.txt:5: sentence over 25 words: 30 words" "$(cnt m2.txt 1 0 0)"
+check m2-plain 0 m2.txt
+expect "$(cnt m2.txt 0 0 0)"
+check m2-commit 0 --commit m2.txt
+
+# a paragraph of Key: value lines in the middle of a message is still read
+begin m3
+put m3.txt "Retry a failed upload three times" "" "Before: $(W 14)" "After: $(W 14)" "" "$(S 10)"
+expect "m3.txt:3: sentence over 25 words: 30 words" "$(cnt m3.txt 1 0 0)"
+check m3 0 --commit m3.txt
+
+# lines that start with # are git's comments in a commit message
+begin m4
+put m4.txt "Retry a failed upload three times" "" "$(S 10)" "#	$(W 30)" "#modified $(W 30)"
+expect "$(cnt m4.txt 0 0 0)"
+check m4 0 --commit m4.txt
+
+# with --commit a sentence that lists items after a colon may have 40 words, and no more
+begin m5
+list="word word, word word, word word, word word,"
+put m5.txt "Retry a failed upload three times" "" "$(W 5): $list $(W 17)." "" \
+  "$(W 5): $list $(W 27)." "" "$(W 5): $list $(W 28)." "" "$(W 5): $(W 25)."
+expect "m5.txt:7: sentence over 25 words: 41 words" "m5.txt:9: sentence over 25 words: 30 words" \
+  "$(cnt m5.txt 2 0 0)"
+check m5-commit 0 --commit m5.txt
+expect "m5.txt:3: sentence over 25 words: 30 words" "m5.txt:5: sentence over 25 words: 40 words" \
+  "m5.txt:7: sentence over 25 words: 41 words" "m5.txt:9: sentence over 25 words: 30 words" \
+  "$(cnt m5.txt 4 0 0)"
+check m5-plain 0 m5.txt
+
+# the other checks still run on a commit message, the subject included
+begin m6
+put m6.txt "The preview names the cluster it would delete" "" "The command might fail."
+expect "m6.txt:1: data as actor: preview names" "m6.txt:3: hedging word: might" \
+  "$(cnt m6.txt 0 1 0 1)"
+check m6 0 --commit m6.txt
+
+# the plugin's bin/prose-check runs the same script
+begin m7
+put m7.md "$(S 26)"
+crlf=0
+expect "m7.md:1: sentence over 25 words: 26 words" "$(cnt m7.md 1 0 0)"
+compare m7-bin 0 "$here/../../../bin/prose-check" --names "$tmp/names.tsv" m7.md
+
+# a closed standard input does not stop a check of files
+begin m8
+put m8.md "$(S 26)"
+crlf=0
+expect "m8.md:1: sentence over 25 words: 26 words" "$(cnt m8.md 1 0 0)"
+compare m8-closed-stdin 0 bash -c "bash '$here/prose-check' --names '$tmp/names.tsv' m8.md <&-"
 
 echo "$failed of $total failed"
 [ "$failed" = 0 ]

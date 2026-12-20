@@ -1,8 +1,14 @@
 #!/usr/bin/env bash
-# Usage: bash prose-check [--notes] [--names <file>] <file>...
+# Usage: bash prose-check [--notes] [--commit] [--names <file>] <file>...
 # Advisory check of four plain-writing rules on Markdown prose. Findings go
 # to stdout and the exit code is 0; exit 2 only for an input error.
 set -euo pipefail
+# The script below is python's stdin, so the caller's stdin is kept as fd 3.
+if { true 3<&0; } 2>/dev/null; then
+  exec 3<&0
+else
+  exec 3</dev/null
+fi
 python3 -I - "$0" "$@" <<'PY'
 import os
 import re
@@ -12,7 +18,7 @@ import sys
 script = sys.argv[1]
 args = sys.argv[2:]
 
-USAGE = f"""usage: bash {script} [--notes] [--names <file>] <file>...
+USAGE = f"""usage: bash {script} [--notes] [--commit] [--names <file>] <file>...
 
 Checks the prose of Markdown or plain-text files for four plain-writing rules:
   sentence over 25 words
@@ -36,6 +42,12 @@ name check is skipped and a line says so.
 --notes is for release notes: the bold lead of a list item is not measured
 for length.
 
+--commit is for a commit message: lines that start with # and the trailers at
+the end are not read, and a sentence that lists items after a colon may have
+40 words.
+
+A file named - is read from standard input and reported as stdin.
+
 Known limits: Setext headings are not recognized, and a 4-space nested list
 item after a blank line reads as code. A line that starts with three or more
 backticks opens a fence even when more backticks follow on it. Comments and
@@ -49,6 +61,10 @@ sys.stdout.reconfigure(encoding="utf-8", errors="surrogateescape")
 sys.stderr.reconfigure(encoding="utf-8", errors="surrogateescape")
 
 MAX_WORDS = 25
+# In a commit message a sentence that lists items after a colon may be this long.
+LIST_WORDS = 40
+LIST_START = re.compile(r":[ \t]")
+TRAILER = re.compile(r"[A-Za-z][A-Za-z0-9-]*: \S")
 
 NAMES_FILE = os.path.join(".agents", "prose-names")
 
@@ -291,8 +307,33 @@ def find_names():
     return None
 
 
-def check_file(text, notes, patterns):
+def commit_text(text):
+    """Blank git's comment lines and the trailers at the end, keeping line numbers."""
+    lines = text.split("\n")
+    for i, line in enumerate(lines):
+        if line.startswith("#"):
+            lines[i] = ""
+    end = len(lines)
+    while end and not lines[end - 1].strip():
+        end -= 1
+    start = end
+    while start and lines[start - 1].strip():
+        start -= 1
+    if start and all(TRAILER.match(line) for line in lines[start:end]):
+        for i in range(start, end):
+            lines[i] = ""
+    return "\n".join(lines)
+
+
+def lists_items(segment):
+    m = LIST_START.search(segment)
+    return bool(m) and segment.count(",", m.end()) >= 3
+
+
+def check_file(text, notes, patterns, commit=False):
     findings = []
+    if commit:
+        text = commit_text(text)
     prepared = []
     for index, (joined, owner) in enumerate(read_blocks(text)):
         stripped = joined.strip(" \t")
@@ -317,7 +358,8 @@ def check_file(text, notes, patterns):
             if not positions:
                 continue
             line = owner[a + positions[0]]
-            if measured and len(positions) > MAX_WORDS:
+            if (measured and len(positions) > MAX_WORDS
+                    and not (commit and len(positions) <= LIST_WORDS and lists_items(segment))):
                 findings.append((line, 0, index, a,
                                  f"sentence over {MAX_WORDS} words: {len(positions)} words"))
             for m in HEDGE.finditer(segment):
@@ -368,18 +410,21 @@ def main():
         sys.stdout.write(USAGE)
         return 0
     notes = False
+    commit = False
     names = None
     files = []
     it = iter(args)
     for a in it:
         if a == "--notes":
             notes = True
+        elif a == "--commit":
+            commit = True
         elif a == "--names":
             names = next(it, None)
             if names is None or names.startswith("-"):
                 sys.stderr.write(f"prose-check: --names needs a file\n{USAGE}")
                 return 2
-        elif a.startswith("-"):
+        elif a.startswith("-") and a != "-":
             sys.stderr.write(f"prose-check: unknown option: {a}\n{USAGE}")
             return 2
         else:
@@ -415,8 +460,13 @@ def main():
         checks = checks[:3]
     for path in files:
         try:
-            with open(path, encoding="utf-8-sig") as fh:
-                text = fh.read()
+            if path == "-":
+                path = "stdin"
+                with os.fdopen(3, encoding="utf-8-sig") as fh:
+                    text = fh.read()
+            else:
+                with open(path, encoding="utf-8-sig") as fh:
+                    text = fh.read()
         except UnicodeDecodeError:
             sys.stderr.write(f"prose-check: {path}: not valid UTF-8\n")
             rc = 2
@@ -425,7 +475,7 @@ def main():
             sys.stderr.write(f"prose-check: {path}: {err.strerror or err}\n")
             rc = 2
             continue
-        findings = check_file(text, notes, patterns)
+        findings = check_file(text, notes, patterns, commit)
         counts = [0, 0, 0, 0]
         for line, check, _, _, message in findings:
             counts[check] += 1

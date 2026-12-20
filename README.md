@@ -48,7 +48,7 @@ The skill gives the agent rules for clear sentences and a list of phrases that m
 
 Ask the agent to follow clear-writing, or add "follow clear-writing" to your own skills that write commits, issues, PR descriptions, advisories or docs.
 
-`prose-check` needs `bash` and Python 3.9 or later, with no third-party packages.
+`prose-check` needs `bash` and Python 3.9 or later, with no third-party packages. In Claude Code the plugin puts it on the PATH of the Bash tool, so a skill from any plugin can run `prose-check <file>`. `prose-check --commit -` checks a commit message from standard input.
 
 ### Names file
 
