@@ -54,7 +54,7 @@ A change with two parts that a reader would look up separately gets a second par
 In those paragraphs:
 
 - Write about behavior. The diff lists every file, test and line that changed. The body has no such list, and no sentence for an edit to tests, usage text or documentation.
-- One fact for each sentence, or two that belong together. A sentence over 25 words becomes two sentences.
+- One fact for each sentence. A sentence over 25 words becomes two sentences.
 - Four or more parallel items go in a bullet list under a line that ends with a colon.
 - A name that a user types or sees stays as it is: a command, a flag, a setting, an error message. For a name that only the code has (a function, a variable, a type, a test), say what the thing does.
 - A file path appears only where the reader needs it to find a file they will edit or run. It is a tracked file, and it has no line number. Most messages have no path.
@@ -71,8 +71,8 @@ An example in prose format:
 Retry a failed upload three times
 
 An upload stopped for good at the first network error. On a slow
-connection a large file rarely got through, and the user had to start
-it again by hand.
+connection a large file rarely got through. The user had to start it
+again by hand.
 
 A failed upload is now tried three more times, with a longer wait
 before each try. After the last try the command prints the server's
@@ -90,7 +90,7 @@ prose-check --commit - <<'MSG'
 MSG
 ```
 
-`prose-check` comes with the clear-writing plugin. It reports sentences over 25 words, should and might, and data as the subject of an action verb. Fix each finding, or keep it for a reason you can state. When the command is not found, read the message once for those three things.
+`prose-check` comes with the clear-writing plugin. It reports sentences over 25 words, should and might, data as the subject of an action verb, and a sentence that joins two facts with ", so". Fix each finding, or keep it for a reason you can state. When the command is not found, read the message once for those four things.
 
 ## 6. Print
 
