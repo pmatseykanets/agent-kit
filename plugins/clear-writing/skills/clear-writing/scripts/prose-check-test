@@ -42,10 +42,12 @@ put() {
   printf '%s\n' "$@" >"$f"
 }
 
-# cnt file s h t [d]: the four count lines for a file; d (data as actor) defaults to 0.
+# cnt file s h t [d] [j]: the five count lines for a file; d (data as actor) and
+# j (sentence joined with so) default to 0.
 cnt() {
   printf '%s\n' "$1: sentence over 25 words: $2" "$1: hedging word: $3" \
-    "$1: data as actor: ${5:-0}" "$1: two names for one thing: $4"
+    "$1: data as actor: ${5:-0}" "$1: sentence joined with so: ${6:-0}" \
+    "$1: two names for one thing: $4"
 }
 
 # expect text: write the expected stdout, one line per argument.
@@ -464,12 +466,14 @@ usage="$(
   cat <<EOF
 usage: bash $here/prose-check [--notes] [--commit] [--names <file>] <file>...
 
-Checks the prose of Markdown or plain-text files for four plain-writing rules:
+Checks the prose of Markdown or plain-text files for five plain-writing rules:
   sentence over 25 words
   hedging word (should, might)
   data as actor (a field, label, record, entry or claim that marks, names,
     carries or decides, where a component does the action; also anything but
     a person that names something)
+  sentence joined with so (two facts in one sentence, with a comma and "so"
+    between them; "so that" is not reported)
   two names for one thing (pairs from a names file)
 Code blocks, inline code, tables, headings and HTML comments are not read.
 Findings are advice: the exit code is 0, or 2 when an input is unusable.
@@ -573,7 +577,8 @@ begin n3
 nonames=1
 put n3.md "The config dir is shared." "" "The config directory is shared."
 skipped="prose-check: no .agents/prose-names; name check skipped"
-expect "$skipped" "n3.md: sentence over 25 words: 0" "n3.md: hedging word: 0" "n3.md: data as actor: 0"
+expect "$skipped" "n3.md: sentence over 25 words: 0" "n3.md: hedging word: 0" "n3.md: data as actor: 0" \
+  "n3.md: sentence joined with so: 0"
 check n3 0 n3.md
 
 # the per-repo file at the top of the git repository, found from a subdirectory
@@ -616,7 +621,8 @@ expect "../outside/n4c.md:1: two names for one thing: config directory (line 3),
   "$(cnt ../outside/n4c.md 0 0 1)"
 check n4c-from-repo 0 ../outside/n4c.md
 cd ../outside || exit 1
-expect "$skipped" "n4c.md: sentence over 25 words: 0" "n4c.md: hedging word: 0" "n4c.md: data as actor: 0"
+expect "$skipped" "n4c.md: sentence over 25 words: 0" "n4c.md: hedging word: 0" "n4c.md: data as actor: 0" \
+  "n4c.md: sentence joined with so: 0"
 check n4c-from-outside 0 n4c.md
 
 # a subdirectory of a linked worktree finds the worktree's own top-level file
@@ -643,7 +649,8 @@ nonames=1
 crlf=0
 g init -q .
 put n5.md "The config dir is shared." "" "The config directory is shared."
-expect "$skipped" "n5.md: sentence over 25 words: 0" "n5.md: hedging word: 0" "n5.md: data as actor: 0"
+expect "$skipped" "n5.md: sentence over 25 words: 0" "n5.md: hedging word: 0" "n5.md: data as actor: 0" \
+  "n5.md: sentence joined with so: 0"
 check n5 0 n5.md
 
 # a linked worktree uses the main worktree's file, unless it has its own
@@ -795,6 +802,50 @@ put m8.md "$(S 26)"
 crlf=0
 expect "m8.md:1: sentence over 25 words: 26 words" "$(cnt m8.md 1 0 0)"
 compare m8-closed-stdin 0 bash -c "bash '$here/prose-check' --names '$tmp/names.tsv' m8.md <&-"
+
+# a sentence joined with ", so" is reported, in a commit message too
+begin j1
+put j1.md "The cache was stale, so the build failed." "" "The build failed. So we cleared the cache."
+expect "j1.md:1: sentence joined with so: , so the" "$(cnt j1.md 0 0 0 0 1)"
+check j1 0 j1.md
+check j1-commit 0 --commit j1.md
+
+# "so that", "so far", "so long as", "so much" and "so many" are not joints; nor is so without a comma
+begin j2
+put j2.md "Pin the version, so that a rebuild gives the same image." "" \
+  "It read two files, so far without an error." "" \
+  "The lock holds, so long as the process lives." "" \
+  "It printed a page, so much of it noise, and stopped." "" \
+  "It listed the hosts, so many of them down, and stopped." "" \
+  "The build is so slow that nobody waits for it." "" \
+  "It copies the logs, the traces and so on." "" \
+  "It reads the old, so-called legacy format."
+expect "$(cnt j2.md 0 0 0)"
+check j2 0 j2.md
+
+# the joint is found across a line break and reported on the line of its comma
+begin j3
+put j3.md "The cache was stale," "so the build failed, so" "the release was late."
+expect "j3.md:1: sentence joined with so: , so the" "j3.md:2: sentence joined with so: , so the" \
+  "$(cnt j3.md 0 0 0 0 2)"
+check j3 0 j3.md
+
+# a joint in code or in quotation marks is not reported
+begin j4
+put j4.md 'The check reports a sentence joined with ", so" and counts it.' "" \
+  'Run `echo a, so b` first.' "" '```' "a, so b" '```'
+expect "$(cnt j4.md 0 0 0)"
+check j4 0 j4.md
+
+# without a names file the count line for the joint is still printed
+begin j5
+nonames=1
+put j5.md "The cache was stale, so the build failed."
+expect "prose-check: no .agents/prose-names; name check skipped" \
+  "j5.md:1: sentence joined with so: , so the" \
+  "j5.md: sentence over 25 words: 0" "j5.md: hedging word: 0" "j5.md: data as actor: 0" \
+  "j5.md: sentence joined with so: 1"
+check j5 0 j5.md
 
 echo "$failed of $total failed"
 [ "$failed" = 0 ]

@@ -20,12 +20,14 @@ args = sys.argv[2:]
 
 USAGE = f"""usage: bash {script} [--notes] [--commit] [--names <file>] <file>...
 
-Checks the prose of Markdown or plain-text files for four plain-writing rules:
+Checks the prose of Markdown or plain-text files for five plain-writing rules:
   sentence over 25 words
   hedging word (should, might)
   data as actor (a field, label, record, entry or claim that marks, names,
     carries or decides, where a component does the action; also anything but
     a person that names something)
+  sentence joined with so (two facts in one sentence, with a comma and "so"
+    between them; "so that" is not reported)
   two names for one thing (pairs from a names file)
 Code blocks, inline code, tables, headings and HTML comments are not read.
 Findings are advice: the exit code is 0, or 2 when an input is unusable.
@@ -83,6 +85,8 @@ SENTENCE_END = re.compile(r"[.?!][*_)\"']*(?=[ \t]|$)")
 ABBREV = re.compile(r"(?:^|\W)(?:e\.g|i\.e|vs)$", re.IGNORECASE)
 ETC = re.compile(r"(?:^|\W)etc$", re.IGNORECASE)
 HEDGE = re.compile(r"(?<!\w)(?a:(?i:should|might))(?!\w)")
+# Two facts joined into one sentence: "the cache was stale, so the build failed".
+JOINT = re.compile(r",[ \t]+so[ \t]+(?!(?a:(?i:that|far|long|much|many))(?!\w))(?a:\w+)")
 # Data as the subject of an action verb: "the field marks it", "each entry names the agent".
 DATA_ACTOR = re.compile(
     r"(?<!\w)(?a:(?i:(field|fields|label|labels|flag|flags|annotation|annotations|record|records"
@@ -383,6 +387,9 @@ def check_file(text, notes, patterns, commit=False):
                     continue
                 findings.append((owner[a + m.start()], 2, index, a + m.start(),
                                  f"data as actor: {m.group(0)}"))
+            for m in JOINT.finditer(segment):
+                findings.append((owner[a + m.start()], 3, index, a + m.start(),
+                                 f"sentence joined with so: {' '.join(m.group().split())}"))
     for left, right in patterns:
         first = []
         for side in (left, right):
@@ -398,7 +405,7 @@ def check_file(text, notes, patterns, commit=False):
             first.append(best)
         if first[0] and first[1]:
             line = min(first[0][2], first[1][2])
-            findings.append((line, 3, 0, 0,
+            findings.append((line, 4, 0, 0,
                              f"two names for one thing: {first[0][1]} (line {first[0][2]}), "
                              f"{first[1][1]} (line {first[1][2]})"))
     findings.sort(key=lambda f: f[:4])
@@ -455,9 +462,9 @@ def main():
     ]
     rc = 0
     checks = ["sentence over 25 words", "hedging word", "data as actor",
-              "two names for one thing"]
+              "sentence joined with so", "two names for one thing"]
     if pairs is None:
-        checks = checks[:3]
+        checks = checks[:4]
     for path in files:
         try:
             if path == "-":
@@ -476,7 +483,7 @@ def main():
             rc = 2
             continue
         findings = check_file(text, notes, patterns, commit)
-        counts = [0, 0, 0, 0]
+        counts = [0, 0, 0, 0, 0]
         for line, check, _, _, message in findings:
             counts[check] += 1
             sys.stdout.write(f"{path}:{line}: {message}\n")
