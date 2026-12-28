@@ -13,7 +13,7 @@ unset CLEAR_WRITING_REPLY_RULES
 rules="$(cat "$here/reply-rules.md" 2>/dev/null)"
 # On Windows python3 can be a stub that is not Python; the real one is python.
 python=python3
-"$python" -c "" >/dev/null 2>&1 || python=python
+"$python" -I -c "" >/dev/null 2>&1 || python=python
 
 same() {
   total=$((total + 1))

@@ -8,7 +8,7 @@
 set -euo pipefail
 # On Windows python3 can be a stub that is not Python; the real one is python.
 py=python3
-"$py" -c "" >/dev/null 2>&1 || py=python
+"$py" -I -c "" >/dev/null 2>&1 || py=python
 exec "$py" -I "$0" "$@"
 '''
 import json

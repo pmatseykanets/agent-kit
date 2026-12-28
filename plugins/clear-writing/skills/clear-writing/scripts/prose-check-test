@@ -817,7 +817,7 @@ compare m8-closed-stdin 0 bash -c "bash '$here/prose-check' --names '$tmp/names.
 # Two things that differ on Windows, each with a stand-in here. The python3
 # command there can be a stub that is not Python, and the real one is python.
 python=python3
-"$python" -c "" >/dev/null 2>&1 || python=python
+"$python" -I -c "" >/dev/null 2>&1 || python=python
 python="$(command -v "$python")"
 mkdir "$tmp/stub" "$tmp/nofd"
 printf '%s\n' '#!/bin/sh' 'echo "Python was not found" >&2' 'exit 49' >"$tmp/stub/python3"
@@ -840,6 +840,21 @@ crlf=0
 expect "stdin:1: sentence over 25 words: 26 words" "$(cnt stdin 1 0 0)"
 compare w2-stdin-without-extra-descriptors 0 env PATH="$tmp/nofd:$PATH" \
   bash -c "bash '$here/prose-check' --names '$tmp/names.tsv' - <w2.txt"
+
+# Python code in the directory that is checked does not run, also when the
+# caller's PYTHONPATH names that directory
+begin w3
+put w3.md "$(S 26)"
+put sitecustomize.py "open('ran', 'w').close()"
+cp sitecustomize.py usercustomize.py
+crlf=0
+expect "w3.md:1: sentence over 25 words: 26 words" "$(cnt w3.md 1 0 0)"
+PYTHONPATH=. check w3-no-code-from-the-directory 0 w3.md
+total=$((total + 1))
+if [ -e ran ]; then
+  echo "FAIL w3-no-code-from-the-directory (ran)"
+  failed=$((failed + 1))
+fi
 
 # a sentence joined with ", so" is reported, in a commit message too
 begin j1

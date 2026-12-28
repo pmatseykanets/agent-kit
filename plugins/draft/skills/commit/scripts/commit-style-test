@@ -192,11 +192,23 @@ fi
 same "" 2 --bogus
 same "" 2 somedir
 
+# Python code in the directory does not run, also when the caller's
+# PYTHONPATH names that directory
+begin s12-no-code-from-the-directory
+printf '%s\n' "open('ran', 'w').close()" >sitecustomize.py
+cp sitecustomize.py usercustomize.py
+PYTHONPATH=. same "prose${tab}default" 0
+total=$((total + 1))
+if [ -e ran ]; then
+  failed=$((failed + 1))
+  echo "FAIL s12-no-code-from-the-directory (ran)"
+fi
+
 # on Windows the python3 command can be a stub that is not Python, and the
 # real one is python
 begin s11-python-fallback
 python=python3
-"$python" -c "" >/dev/null 2>&1 || python=python
+"$python" -I -c "" >/dev/null 2>&1 || python=python
 python="$(command -v "$python")"
 mkdir "$tmp/stub"
 printf '%s\n' '#!/bin/sh' 'echo "Python was not found" >&2' 'exit 49' >"$tmp/stub/python3"
