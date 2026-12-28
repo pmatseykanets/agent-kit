@@ -489,7 +489,7 @@ Code blocks, inline code, tables, headings and HTML comments are not read.
 Findings are advice: the exit code is 0, or 2 when an input is unusable.
 
 It works on any Markdown file or commit message, for example:
-  bash $here/prose-check README.md REFERENCE.md MIGRATING.md
+  bash $(native "$here/prose-check") README.md REFERENCE.md MIGRATING.md
 
 The names file has one pair per line: the forms to use, a tab, the forms to
 avoid, with the forms on each side separated by |. Blank lines and lines that
