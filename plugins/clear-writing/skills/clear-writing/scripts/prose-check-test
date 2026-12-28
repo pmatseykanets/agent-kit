@@ -18,6 +18,16 @@ nonames=0
 unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE
 export GIT_CEILING_DIRECTORIES="$tmp"
 
+# native path: the path as a Windows program gets it from Git Bash, which
+# rewrites /c/dir to C:/dir. Elsewhere the path is not changed.
+native() {
+  if command -v cygpath >/dev/null 2>&1; then
+    cygpath -m "$1"
+  else
+    printf '%s' "$1"
+  fi
+}
+
 # The name pairs the cases use, passed with --names unless a case sets nonames=1.
 printf '%s\t%s\n' \
   'build server|build servers' 'ci runner|ci runners' \
@@ -464,7 +474,7 @@ begin f12
 put good.md "$(S 26)"
 usage="$(
   cat <<EOF
-usage: bash $here/prose-check [--notes] [--commit] [--names <file>] <file>...
+usage: bash $(native "$here/prose-check") [--notes] [--commit] [--names <file>] <file>...
 
 Checks the prose of Markdown or plain-text files for five plain-writing rules:
   sentence over 25 words
@@ -524,12 +534,13 @@ printf 'word \xff word.\n' >bad.md
 check f12-invalid-utf8 2 bad.md
 { printf '%s ' "$(S 30)"; printf '\xff\n'; } >bad2.md
 check f12-invalid-utf8-partial 2 bad2.md
-if [ "$(id -u)" != 0 ]; then
-  put secret.md "$(S 30)"
-  chmod 000 secret.md
+# chmod stops no read for root or on Windows, and the case is skipped there
+put secret.md "$(S 30)"
+chmod 000 secret.md
+if ! [ -r secret.md ]; then
   check f12-unreadable 2 secret.md
-  chmod 600 secret.md
 fi
+chmod 600 secret.md
 
 # the names file given with --names: comments, blank lines, CRLF
 begin n1
@@ -802,6 +813,33 @@ put m8.md "$(S 26)"
 crlf=0
 expect "m8.md:1: sentence over 25 words: 26 words" "$(cnt m8.md 1 0 0)"
 compare m8-closed-stdin 0 bash -c "bash '$here/prose-check' --names '$tmp/names.tsv' m8.md <&-"
+
+# Two things that differ on Windows, each with a stand-in here. The python3
+# command there can be a stub that is not Python, and the real one is python.
+python=python3
+"$python" -c "" >/dev/null 2>&1 || python=python
+python="$(command -v "$python")"
+mkdir "$tmp/stub" "$tmp/nofd"
+printf '%s\n' '#!/bin/sh' 'echo "Python was not found" >&2' 'exit 49' >"$tmp/stub/python3"
+printf '%s\n' '#!/bin/sh' "exec '$python' \"\$@\"" >"$tmp/stub/python"
+# A Windows program gets no file descriptor above 2 from the shell.
+printf '%s\n' '#!/bin/sh' "exec '$python' \"\$@\" 3<&- 4<&- 5<&- 6<&- 7<&- 8<&- 9<&-" \
+  >"$tmp/nofd/python3"
+chmod +x "$tmp/stub/python3" "$tmp/stub/python" "$tmp/nofd/python3"
+
+begin w1
+put w1.md "$(S 26)"
+crlf=0
+expect "w1.md:1: sentence over 25 words: 26 words" "$(cnt w1.md 1 0 0)"
+compare w1-python-fallback 0 env PATH="$tmp/stub:$PATH" \
+  bash "$here/prose-check" --names "$tmp/names.tsv" w1.md
+
+begin w2
+put w2.txt "$(S 26)"
+crlf=0
+expect "stdin:1: sentence over 25 words: 26 words" "$(cnt stdin 1 0 0)"
+compare w2-stdin-without-extra-descriptors 0 env PATH="$tmp/nofd:$PATH" \
+  bash -c "bash '$here/prose-check' --names '$tmp/names.tsv' - <w2.txt"
 
 # a sentence joined with ", so" is reported, in a commit message too
 begin j1

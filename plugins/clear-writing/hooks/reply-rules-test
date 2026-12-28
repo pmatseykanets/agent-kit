@@ -11,6 +11,9 @@ total=0
 failed=0
 unset CLEAR_WRITING_REPLY_RULES
 rules="$(cat "$here/reply-rules.md" 2>/dev/null)"
+# On Windows python3 can be a stub that is not Python; the real one is python.
+python=python3
+"$python" -c "" >/dev/null 2>&1 || python=python
 
 same() {
   total=$((total + 1))
@@ -82,7 +85,7 @@ if [ "$size" -gt 1200 ]; then
 fi
 
 # hooks.json runs the hook on startup, clear and compact
-same h8-hooks-json 'startup|clear|compact	bash "${CLAUDE_PLUGIN_ROOT}/hooks/reply-rules"' "$(python3 -I - "$here/hooks.json" <<'PY' 2>&1
+same h8-hooks-json 'startup|clear|compact	bash "${CLAUDE_PLUGIN_ROOT}/hooks/reply-rules"' "$("$python" -I - "$here/hooks.json" <<'PY' 2>&1
 import json
 import sys
 

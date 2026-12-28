@@ -2,21 +2,27 @@
 # Usage: bash prose-check [--notes] [--commit] [--names <file>] <file>...
 # Advisory check of four plain-writing rules on Markdown prose. Findings go
 # to stdout and the exit code is 0; exit 2 only for an input error.
+# The file is a bash script and a Python script at once. Bash runs the lines
+# between the two quote marks, and to Python they are a string. Python reads
+# this file by name, so standard input stays the caller's.
+''':'
 set -euo pipefail
-# The script below is python's stdin, so the caller's stdin is kept as fd 3.
-if { true 3<&0; } 2>/dev/null; then
-  exec 3<&0
-else
-  exec 3</dev/null
+# On Windows python3 can be a stub that is not Python; the real one is python.
+py=python3
+"$py" -c "" >/dev/null 2>&1 || py=python
+# A closed standard input reads as an empty one.
+if ! { true <&0; } 2>/dev/null; then
+  exec </dev/null
 fi
-python3 -I - "$0" "$@" <<'PY'
+exec "$py" -I "$0" "$@"
+'''
 import os
 import re
 import subprocess
 import sys
 
-script = sys.argv[1]
-args = sys.argv[2:]
+script = sys.argv[0]
+args = sys.argv[1:]
 
 USAGE = f"""usage: bash {script} [--notes] [--commit] [--names <file>] <file>...
 
@@ -59,8 +65,9 @@ quote are read as text. A file that has only one of two names
 is not reported.
 """
 
-sys.stdout.reconfigure(encoding="utf-8", errors="surrogateescape")
-sys.stderr.reconfigure(encoding="utf-8", errors="surrogateescape")
+# newline: Python on Windows would end each line with a carriage return too.
+sys.stdout.reconfigure(encoding="utf-8", errors="surrogateescape", newline="\n")
+sys.stderr.reconfigure(encoding="utf-8", errors="surrogateescape", newline="\n")
 
 MAX_WORDS = 25
 # In a commit message a sentence that lists items after a colon may be this long.
@@ -68,7 +75,8 @@ LIST_WORDS = 40
 LIST_START = re.compile(r":[ \t]")
 TRAILER = re.compile(r"[A-Za-z][A-Za-z0-9-]*: \S")
 
-NAMES_FILE = os.path.join(".agents", "prose-names")
+# Printed too, and so it has the same form on every system.
+NAMES_FILE = ".agents/prose-names"
 
 FENCE_OPEN = re.compile(r"^ *(`{3,}|~{3,})")
 FENCE_CLOSE = re.compile(r"^ *(`+|~+) *$")
@@ -469,7 +477,7 @@ def main():
         try:
             if path == "-":
                 path = "stdin"
-                with os.fdopen(3, encoding="utf-8-sig") as fh:
+                with open(0, encoding="utf-8-sig", closefd=False) as fh:
                     text = fh.read()
             else:
                 with open(path, encoding="utf-8-sig") as fh:
@@ -493,4 +501,3 @@ def main():
 
 
 sys.exit(main())
-PY

@@ -180,12 +180,29 @@ git worktree remove --force "$tmp/case-linked"
 # usage and errors
 begin s10-usage
 total=$((total + 1))
-if [ "$(bash "$here/commit-style" --help | head -n 1)" != "usage: bash $here/commit-style" ]; then
+script="$here/commit-style"
+# Git Bash gives a Windows program C:/dir for /c/dir.
+if command -v cygpath >/dev/null 2>&1; then
+  script="$(cygpath -m "$script")"
+fi
+if [ "$(bash "$here/commit-style" --help | head -n 1)" != "usage: bash $script" ]; then
   failed=$((failed + 1))
   echo "FAIL s10-help"
 fi
 same "" 2 --bogus
 same "" 2 somedir
+
+# on Windows the python3 command can be a stub that is not Python, and the
+# real one is python
+begin s11-python-fallback
+python=python3
+"$python" -c "" >/dev/null 2>&1 || python=python
+python="$(command -v "$python")"
+mkdir "$tmp/stub"
+printf '%s\n' '#!/bin/sh' 'echo "Python was not found" >&2' 'exit 49' >"$tmp/stub/python3"
+printf '%s\n' '#!/bin/sh' "exec '$python' \"\$@\"" >"$tmp/stub/python"
+chmod +x "$tmp/stub/python3" "$tmp/stub/python"
+PATH="$tmp/stub:$PATH" same "prose${tab}default" 0
 
 echo "$failed of $total failed"
 [ "$failed" = 0 ]

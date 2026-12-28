@@ -2,16 +2,23 @@
 # Usage: bash commit-style
 # Prints the format of commit subjects for the current repository and where
 # it was found, as "<format><tab><source>". Exit 2 for an unusable input.
+# The file is a bash script and a Python script at once. Bash runs the lines
+# between the two quote marks, and to Python they are a string.
+''':'
 set -euo pipefail
-python3 -I - "$0" "$@" <<'PY'
+# On Windows python3 can be a stub that is not Python; the real one is python.
+py=python3
+"$py" -c "" >/dev/null 2>&1 || py=python
+exec "$py" -I "$0" "$@"
+'''
 import json
 import os
 import re
 import subprocess
 import sys
 
-script = sys.argv[1]
-args = sys.argv[2:]
+script = sys.argv[0]
+args = sys.argv[1:]
 
 USAGE = f"""usage: bash {script}
 
@@ -31,7 +38,12 @@ Outside a git repository the current directory is the top. The exit code is
 0, or 2 when .agents/commit-style has no known format.
 """
 
-STYLE_FILE = os.path.join(".agents", "commit-style")
+# Python on Windows would end each line with a carriage return too.
+sys.stdout.reconfigure(newline="\n")
+sys.stderr.reconfigure(newline="\n")
+
+# Printed too, and so it has the same form on every system.
+STYLE_FILE = ".agents/commit-style"
 FORMATS = ("prose", "conventional")
 
 JS = ("js", "cjs", "mjs", "ts", "cts", "mts")
@@ -123,4 +135,3 @@ def main():
 
 
 sys.exit(main())
-PY
